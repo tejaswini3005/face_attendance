@@ -1,0 +1,37 @@
+cat << 'EOF' > .gitignore
+# Virtual environment
+venv/
+ENV/
+env/
+
+# Environment variables
+.env
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local Debugging images/outputs
+debug_frame_*.jpg
+*.png
+*.mp4
+
+# IDE files
+.vscode/
+.idea/
+
+# Large Machine Learning Models & Archives (CRITICAL)
+*.onnx
+*.pth
+*.zip
+*.zip.*
+*.caffemodel
+*.prototxt
+saved_logs/
+
+# OS files
+.DS_Store
+Thumbs.db
+EOF
