@@ -26,8 +26,8 @@ async def verify_face(file: UploadFile = File(...), response: Response = Respons
     if aligned_face is None or face_patch is None:
         return {"status": "searching", "message": "No face detected"}
 
-    # if not liveness.check_liveness(face_patch):
-    #     return {"status": "failed", "message": "Spoofing attempt detected"}
+    if not liveness.check_liveness(face_patch):
+        return {"status": "failed", "message": "Spoofing attempt detected"}
 
     embedding = recognizer.get_embedding(aligned_face)
     match = await find_closest_match(embedding, settings.MATCH_THRESHOLD)

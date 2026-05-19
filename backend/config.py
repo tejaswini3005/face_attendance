@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     DB_PASSWORD: str = "strongpassword"
     DB_NAME: str = "attendance"
     MATCH_THRESHOLD: float = 0.40
-    LIVENESS_THRESHOLD: float = 0.7
+    LIVENESS_THRESHOLD: float = 0.30
     MODEL_DIR: str = "models"
 
     class Config:

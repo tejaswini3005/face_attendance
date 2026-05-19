@@ -10,8 +10,8 @@ const AutomatedRegister = () => {
 
   // Hardware constraints: Forces the webcam to stream at 640x480 resolution
   const videoConstraints = {
-    width: 640,
-    height: 480,
+  width: { ideal: 1920 },  
+  height: { ideal: 1080 },
     facingMode: "user"
   };
 

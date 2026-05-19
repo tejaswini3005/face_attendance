@@ -3,6 +3,7 @@ import numpy as np
 import insightface
 from insightface.app import FaceAnalysis
 from insightface.utils.face_align import norm_crop
+
 class FaceDetector:
     def __init__(self):
         self.app = FaceAnalysis(
@@ -32,10 +33,10 @@ class FaceDetector:
             print("DEBUG -> kps is missing")
             return None, None
 
-        # Landmark-based alignment for recognition
+        # Landmark-based alignment for recognition (112x112)
         aligned_face_sface = norm_crop(image_bgr, largest.kps, image_size=112)
 
-        # Keep your liveness crop logic as-is
+        # Liveness crop calculation
         h, w = image_bgr.shape[:2]
         x1, y1, x2, y2 = map(int, largest.bbox)
 
@@ -77,5 +78,6 @@ class FaceDetector:
                 value=[0, 0, 0]
             )
 
-        face_patch_80x80 = cv2.resize(face_patch_raw, (80, 80))
-        return aligned_face_sface, face_patch_80x80
+        # 🔴 FIX: Do not downsample to 80x80. Return the high-quality raw patch
+        # so the anti-spoofing model has access to sharp details and high-frequency textures.
+        return aligned_face_sface, face_patch_raw
