@@ -35,3 +35,20 @@ saved_logs/
 .DS_Store
 Thumbs.db
 EOF
+
+# Models
+*.pt
+*.pth
+*.ckpt
+backend/models/
+
+# Vector DB / embeddings
+storage/
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Environment
+.env
