@@ -1,0 +1,116 @@
+/* File: src/components/Login.module.css */
+.loginContainer {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: #fef9ef;
+}
+
+.card {
+  max-width: 28rem;
+  width: 100%;
+  background: #ffffff;
+  border-radius: 2rem;
+  box-shadow: 0 20px 35px -12px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.02);
+  padding: 2rem 1.75rem;
+  transition: all 0.2s ease;
+}
+
+.logoWrapper {
+  text-align: center;
+  margin-bottom: 2rem;
+}
+
+.logoIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  background: #e67e22;
+  color: white;
+  border-radius: 1.25rem;
+  margin-bottom: 1rem;
+  box-shadow: 0 4px 10px rgba(230, 126, 34, 0.2);
+}
+
+.title {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #2c2b28;
+  margin: 0 0 0.25rem 0;
+}
+
+.subtitle {
+  font-size: 0.875rem;
+  color: #9c8870;
+  margin: 0;
+}
+
+.inputGroup {
+  margin-bottom: 1.25rem;
+}
+
+.label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #a88c6d;
+  margin-bottom: 0.5rem;
+}
+
+.input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  background: #fefaf5;
+  border: 1px solid #f0e2d2;
+  border-radius: 1rem;
+  font-size: 0.95rem;
+  color: #1f1e1c;
+  transition: all 0.2s;
+}
+
+.input:focus {
+  outline: none;
+  border-color: #e67e22;
+  box-shadow: 0 0 0 3px rgba(230, 126, 34, 0.1);
+  background: #ffffff;
+}
+
+.errorMessage {
+  background: #fff1f0;
+  border-left: 4px solid #e03a3a;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  margin-bottom: 1.5rem;
+  font-size: 0.85rem;
+  color: #b13e3e;
+}
+
+.submitButton {
+  width: 100%;
+  background: #e67e22;
+  color: white;
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0.85rem;
+  border: none;
+  border-radius: 2rem;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.05s;
+  margin-top: 0.5rem;
+}
+
+.submitButton:hover:not(:disabled) {
+  background: #d96c1a;
+}
+
+.submitButton:disabled {
+  background: #d9c2a8;
+  cursor: not-allowed;
+}

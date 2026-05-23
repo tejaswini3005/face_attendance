@@ -1,0 +1,208 @@
+// src/components/SuperDashboard.jsx
+import React, { useState, useEffect } from 'react';
+import { EmployeeTable } from './EmployeeTable';
+import { RegisterEmployeeForm } from './RegisterEmployeeForm';
+import { FaceUpdateModal } from './FaceUpdateModal';
+import StatusBanner from './common/StatusBanner';
+import Spinner from './common/Spinner';
+import { useEmployees } from '../hooks/useEmployees';
+import api, { clearAuth, extractError } from '../api';
+import styles from './SuperDashboard.module.css';
+
+function SuperDashboard({ setUser }) {
+  const { employees, loading, error, setError, fetchEmployees, updateEmployeeName, deleteEmployee } = useEmployees();
+  const [users, setUsers] = useState([]);
+  const [userMsg, setUserMsg] = useState('');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [updateFaceFor, setUpdateFaceFor] = useState(null);
+  const [searchLmsId, setSearchLmsId] = useState('');
+  const [searchResult, setSearchResult] = useState(null);
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState('dealer');
+
+  useEffect(() => {
+    fetchEmployees();
+    fetchUsers();
+  }, []);
+
+  useEffect(() => {
+    if (error) setUserMsg(error);
+  }, [error]);
+
+  const fetchUsers = async () => {
+    try {
+      const res = await api.get('/admin/users');
+      setUsers(res.data);
+    } catch (err) {
+      setUserMsg(`❌ Failed to load users: ${extractError(err)}`);
+    }
+  };
+
+  const handleSearch = async () => {
+    if (!searchLmsId.trim()) return;
+    try {
+      const res = await api.get(`/admin/search/${searchLmsId.trim()}`);
+      setSearchResult(res.data);
+    } catch (err) {
+      setSearchResult({ error: extractError(err) });
+    }
+  };
+
+  const handleUpdateFace = async (empId, formData) => {
+    await api.put(`/employees/${empId}/face`, formData);
+    setUserMsg('✅ Face updated');
+  };
+
+  const handleCreateUser = async () => {
+    if (!newUsername.trim() || !newPassword.trim()) {
+      setUserMsg('❌ Username and password required');
+      return;
+    }
+    const fd = new FormData();
+    fd.append('username', newUsername.trim());
+    fd.append('password', newPassword);
+    fd.append('role', newRole);
+    try {
+      await api.post('/admin/users', fd);
+      setUserMsg(`✅ User "${newUsername}" created`);
+      setNewUsername(''); setNewPassword(''); setNewRole('dealer');
+      fetchUsers();
+    } catch (err) {
+      setUserMsg(`❌ Create failed: ${extractError(err)}`);
+    }
+  };
+
+  const handleDeleteUser = async (userId, username) => {
+    if (!window.confirm(`Delete user "${username}"?`)) return;
+    try {
+      await api.delete(`/admin/users/${userId}`);
+      setUserMsg(`✅ User "${username}" deleted`);
+      fetchUsers();
+    } catch (err) {
+      setUserMsg(`❌ Delete failed: ${extractError(err)}`);
+    }
+  };
+
+  const handleRegister = async (formData) => {
+    await api.post('/register', formData);
+    fetchEmployees();
+  };
+
+  const handleLogout = () => {
+    clearAuth();
+    setUser(null);
+  };
+
+  const extraColumns = [
+    { label: 'Registered', render: (emp) => new Date(emp.created_at).toLocaleString() },
+    {
+      label: 'Actions',
+      render: (emp) => (
+        <button onClick={() => setUpdateFaceFor(emp.employee_id)} className={styles.updateFaceBtn}>
+          Update Face
+        </button>
+      ),
+    },
+  ];
+
+  return (
+    <div className={styles.dashboard}>
+      <div className={styles.container}>
+        <div className={styles.header}>
+          <div><h1>Super Dashboard</h1><p>Full system administration</p></div>
+          <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
+        </div>
+
+        {/* Search Card */}
+        <div className={styles.card}>
+          <h3>🔍 Search Employee by LMS ID</h3>
+          <div className={styles.searchRow}>
+            <input type="text" value={searchLmsId} onChange={(e) => setSearchLmsId(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSearch()} className={styles.input} />
+            <button onClick={handleSearch} className={styles.primaryBtn}>Search</button>
+          </div>
+          {searchResult && (
+            <div className={styles.resultBox}>
+              {searchResult.error ? <p>❌ {searchResult.error}</p> : (
+                <table><tbody>
+                  <tr><th>LMS ID</th><td>{searchLmsId}</td></tr>
+                  <tr><th>Name</th><td>{searchResult.name}</td></tr>
+                  <tr><th>Registered</th><td>{searchResult.exists ? '✅ Yes' : '❌ No'}</td></tr>
+                  <tr><th>Attended</th><td>{searchResult.verified ? '✅ Yes' : '❌ No'}</td></tr>
+                  <tr><th>Last Verification</th><td>{searchResult.timestamp || 'Never'}</td></tr>
+                </tbody></table>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Employee Records */}
+        <div className={styles.card}>
+          <div className={styles.flexBetween}>
+            <h3>📋 Employee Records</h3>
+            <button onClick={() => setShowAddForm(true)} className={styles.addBtn}>➕ Add New Employee</button>
+          </div>
+          <StatusBanner message={userMsg} onDismiss={() => setUserMsg('')} />
+          {loading ? (
+            <div><Spinner /> Loading…</div>
+          ) : (
+            <EmployeeTable
+              employees={employees}
+              onUpdateName={updateEmployeeName}
+              onDelete={deleteEmployee}
+              extraColumns={extraColumns}
+            />
+          )}
+        </div>
+
+        {/* Users Management */}
+        <div className={styles.card}>
+          <h3>👥 System Users</h3>
+          <div className={styles.userFormRow}>
+            <input placeholder="Username" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} className={styles.input} />
+            <input type="password" placeholder="Password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={styles.input} />
+            <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className={styles.select}>
+              <option value="dealer">Dealer</option>
+              <option value="super">Super User</option>
+            </select>
+            <button onClick={handleCreateUser} className={styles.primaryBtn}>Add User</button>
+          </div>
+          {/* User table (simplified) – keep as is, not extracted further */}
+          <div className={styles.tableResponsive}>
+            <table className={styles.userTable}>
+              <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>{u.id}</td><td>{u.username}</td><td>{u.role === 'super' ? '👑 Super' : '🔹 Dealer'}</td>
+                    <td>{new Date(u.created_at).toLocaleString()}</td>
+                    <td><button onClick={() => handleDeleteUser(u.id, u.username)} className={styles.dangerBtnSm}>Delete</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Modals */}
+      {showAddForm && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalCard}>
+            <RegisterEmployeeForm onRegister={handleRegister} onCancel={() => setShowAddForm(false)} />
+          </div>
+        </div>
+      )}
+
+      {updateFaceFor && (
+        <FaceUpdateModal
+          employeeId={updateFaceFor}
+          onCapture={handleUpdateFace}
+          onClose={() => setUpdateFaceFor(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default SuperDashboard;

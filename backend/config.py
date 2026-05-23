@@ -1,16 +1,43 @@
 from pydantic_settings import BaseSettings
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent          # .../face-attendance-system/backend
+PROJECT_ROOT = BASE_DIR.parent                      # .../face-attendance-system
+
 
 class Settings(BaseSettings):
+    # PostgreSQL
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
     DB_USER: str = "attendance_user"
     DB_PASSWORD: str = "strongpassword"
     DB_NAME: str = "attendance"
-    MATCH_THRESHOLD: float = 0.40
-    LIVENESS_THRESHOLD: float = 0.30
-    MODEL_DIR: str = "models"
+
+    # Qdrant
+    QDRANT_HOST: str = "localhost"
+    QDRANT_PORT: int = 6333
+    QDRANT_COLLECTION: str = "face_embeddings"
+    VECTOR_SIZE: int = 512
+
+    # Models
+    MODEL_DIR: str = str(BASE_DIR / "models")
+    YOLO_MODEL: str = str(BASE_DIR / "models" / "yolov12l-face.onnx")
+    CVLFACE_MODEL: str = str(BASE_DIR / "models" / "cvlface" / "vit_base_kprpe.pt")
+    SILENT_FACE_MODEL: str = str(
+        PROJECT_ROOT / "Silent-Face-Anti-Spoofing" / "Anti_Spoof_models" / "2.7_80x80_MiniFASNetV2.pth"
+    )
+    DEPTH_MODEL: str = str(BASE_DIR / "models" / "depth_anything_v2_vits.onnx")
+
+    # Thresholds
+    MATCH_THRESHOLD: float = 0.45
+    LIVENESS_THRESHOLD: float = 0.5
+
+    # Debug
+    DEBUG: bool = True
+    DEBUG_IMAGE_DIR: str = "/tmp/face_debug"
 
     class Config:
-        env_file = ".env"   # will look in current working directory (project root)
+        env_file = ".env"
+
 
 settings = Settings()

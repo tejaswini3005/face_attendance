@@ -1,0 +1,35 @@
+/* File: src/components/common/StatusBanner.module.css */
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 1rem;
+  border-radius: 1rem;
+  font-size: 0.8rem;
+  margin: 0.5rem 0;
+  background: white;
+  border-left: 4px solid;
+}
+
+.success {
+  border-left-color: #e67e22;
+  background: #fffbf5;
+  color: #7c582e;
+}
+
+.error {
+  border-left-color: #dd6b4a;
+  background: #fff7f4;
+  color: #b14e2c;
+}
+
+.dismiss {
+  background: none;
+  border: none;
+  font-size: 1.2rem;
+  cursor: pointer;
+  opacity: 0.6;
+  line-height: 1;
+  color: inherit;
+}

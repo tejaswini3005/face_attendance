@@ -30,3 +30,7 @@ sqlalchemy==2.0.35
 asyncpg==0.29.0
 
 Pillow==10.4.0
+
+transformers
+huggingface_hub
+qdrant-client

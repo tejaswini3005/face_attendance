@@ -1,0 +1,95 @@
+/* File: src/components/FacePrefilter.module.css */
+.container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+}
+
+.videoWrapper {
+  position: relative;
+  width: 100%;
+  max-width: 28rem;
+  border-radius: 1.5rem;
+  overflow: hidden;
+  background: #f2e4d8;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.05);
+  border: 1px solid #ffe1ca;
+}
+
+.video {
+  width: 100%;
+  height: auto;
+  display: block;
+  transform: scaleX(-1);
+}
+
+.overlayGuide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.overlayGuide::after {
+  content: '';
+  width: 8rem;
+  height: 10rem;
+  border: 2px solid rgba(230, 126, 34, 0.5);
+  border-radius: 50%;
+  opacity: 0.65;
+}
+
+.statusText {
+  font-size: 0.8rem;
+  background: white;
+  padding: 0.4rem 1rem;
+  border-radius: 2rem;
+  color: #a57547;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  text-align: center;
+  max-width: 90%;
+}
+
+.errorBox {
+  width: 100%;
+  max-width: 28rem;
+  background: #fff3ef;
+  border-radius: 1.25rem;
+  padding: 1.2rem;
+  text-align: center;
+  border: 1px solid #ffd8c4;
+}
+
+.errorMessage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  font-size: 0.85rem;
+  color: #b45b2a;
+}
+
+.retryBtn {
+  background: #e67e22;
+  border: none;
+  padding: 0.5rem 1.2rem;
+  border-radius: 2rem;
+  color: white;
+  font-weight: 500;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.retryBtn:hover:not(:disabled) {
+  background: #d96c1a;
+}
+
+.retryBtn:disabled {
+  background: #e0bc97;
+  cursor: wait;
+}

@@ -1,0 +1,224 @@
+/* File: src/components/SuperDashboard.module.css */
+.dashboard {
+  min-height: 100vh;
+  background: #fef9ef;
+  padding: 2rem 1rem;
+}
+
+.container {
+  max-width: 80rem;
+  margin: 0 auto;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 2rem;
+}
+
+.title {
+  font-size: 1.9rem;
+  font-weight: 700;
+  color: #2c2b28;
+  margin: 0;
+}
+
+.sub {
+  color: #b28b5e;
+  font-size: 0.85rem;
+  margin-top: 0.2rem;
+}
+
+.logoutBtn {
+  background: white;
+  border: 1px solid #e6d2be;
+  padding: 0.5rem 1.2rem;
+  border-radius: 2rem;
+  font-weight: 500;
+  cursor: pointer;
+  color: #8f6b45;
+}
+
+.card {
+  background: white;
+  border-radius: 1.5rem;
+  padding: 1.5rem;
+  margin-bottom: 2rem;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.02);
+  border: 1px solid #f0e0d0;
+}
+
+.cardTitle {
+  font-size: 1.2rem;
+  font-weight: 600;
+  margin-top: 0;
+  margin-bottom: 1rem;
+  color: #4b3a2a;
+}
+
+.searchRow {
+  display: flex;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.input, .select {
+  padding: 0.7rem 1rem;
+  background: white;
+  border: 1px solid #ecdccd;
+  border-radius: 1rem;
+  font-size: 0.85rem;
+  flex: 1;
+}
+
+.primaryBtn {
+  background: #e67e22;
+  border: none;
+  padding: 0 1.5rem;
+  border-radius: 2rem;
+  color: white;
+  font-weight: 500;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.addBtn {
+  background: #f0e1d1;
+  border: none;
+  padding: 0.4rem 1rem;
+  border-radius: 2rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.flexBetween {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.tableResponsive {
+  overflow-x: auto;
+}
+
+.empTable, .userTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.empTable th, .userTable th {
+  text-align: left;
+  padding: 0.8rem;
+  background: #fefaf5;
+  color: #b1865d;
+  border-bottom: 1px solid #f0e0d0;
+}
+
+.empTable td, .userTable td {
+  padding: 0.8rem;
+  border-bottom: 1px solid #f9f0e8;
+}
+
+.mono {
+  font-family: monospace;
+  font-weight: 500;
+  color: #c2813a;
+}
+
+.nameCell {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.editBtnSm, .updateFaceBtn, .dangerBtn, .dangerBtnSm {
+  border: none;
+  border-radius: 1.2rem;
+  padding: 0.2rem 0.7rem;
+  font-size: 0.7rem;
+  margin-right: 0.4rem;
+  cursor: pointer;
+}
+
+.editBtnSm {
+  background: none;
+  color: #e67e22;
+}
+
+.updateFaceBtn {
+  background: #f3e7dd;
+  color: #aa7c54;
+}
+
+.dangerBtn, .dangerBtnSm {
+  background: #f9e2db;
+  color: #c5532e;
+}
+
+.actionCell {
+  white-space: nowrap;
+}
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  backdrop-filter: blur(3px);
+}
+
+.modalCard {
+  background: white;
+  max-width: 32rem;
+  width: 90%;
+  border-radius: 2rem;
+  padding: 1.8rem;
+  box-shadow: 0 25px 40px rgba(0,0,0,0.1);
+}
+
+.modalTitle {
+  margin-top: 0;
+  margin-bottom: 1rem;
+  font-size: 1.3rem;
+}
+
+.cancelModalBtn {
+  margin-top: 1rem;
+  width: 100%;
+  background: #f0e2d6;
+  border: none;
+  padding: 0.7rem;
+  border-radius: 2rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.inlineEdit {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.smallInput {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid #ecd3bd;
+  border-radius: 0.7rem;
+}
+
+.saveSm {
+  background: #e67e22;
+  color: white;
+  border: none;
+  border-radius: 1rem;
+  padding: 0.2rem 0.7rem;
+}

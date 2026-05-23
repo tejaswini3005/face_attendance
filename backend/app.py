@@ -1,10 +1,20 @@
-from fastapi import FastAPI
+import time
+import traceback
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from .routes import employees, attendance
 
-app = FastAPI(title="Face Attendance System")
+from .routes import employees, attendance, auth, users
+from .config import settings
 
-# Allow frontend requests (React dev server)
+app = FastAPI(
+    title="Face Attendance System",
+    version="1.0.0",
+    docs_url="/docs" if getattr(settings, "DEBUG", False) else None,
+    redoc_url=None,
+)
+
+# ── CORS ───────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -13,11 +23,57 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ── Request / response logger ──────────────────────────────────────────────
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    t0 = time.perf_counter()
+    print(f"➡️  {request.method} {request.url.path}")
+    try:
+        response = await call_next(request)
+    except Exception:
+        traceback.print_exc()
+        return JSONResponse(
+            status_code=500,
+            content={"code": "INTERNAL_ERROR", "message": "An unexpected server error occurred."},
+        )
+    elapsed = round((time.perf_counter() - t0) * 1000)
+    print(f"⬅️  {response.status_code} ({elapsed}ms)")
+    return response
+
+
+# ── Global exception handlers ──────────────────────────────────────────────
+@app.exception_handler(404)
+async def not_found_handler(request: Request, exc):
+    return JSONResponse(
+        status_code=404,
+        content={"code": "NOT_FOUND", "message": f"Route {request.url.path} not found"},
+    )
+
+@app.exception_handler(405)
+async def method_not_allowed(request: Request, exc):
+    return JSONResponse(
+        status_code=405,
+        content={"code": "METHOD_NOT_ALLOWED", "message": f"{request.method} not allowed on {request.url.path}"},
+    )
+
+@app.exception_handler(500)
+async def server_error_handler(request: Request, exc):
+    traceback.print_exc()
+    return JSONResponse(
+        status_code=500,
+        content={"code": "INTERNAL_ERROR", "message": "An unexpected server error occurred."},
+    )
+
+
+# ── Health check ───────────────────────────────────────────────────────────
+@app.get("/health")
+async def health():
+    return {"status": "ok", "version": app.version}
+
+
+# ── Routers (same order as original) ──────────────────────────────────────
 app.include_router(employees.router, prefix="/api")
 app.include_router(attendance.router, prefix="/api")
-
-print("\n================ REGISTERED ROUTES ================")
-for route in app.routes:
-    methods = getattr(route, "methods", set())
-    print(f"Path: {route.path} | Methods: {list(methods)}")
-print("===================================================\n")
+app.include_router(auth.router,      prefix="/api")
+app.include_router(users.router,     prefix="/api")

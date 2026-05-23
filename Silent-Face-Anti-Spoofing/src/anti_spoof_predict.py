@@ -16,6 +16,7 @@ import torch.nn.functional as F
 from src.model_lib.MiniFASNet import MiniFASNetV1, MiniFASNetV2,MiniFASNetV1SE,MiniFASNetV2SE
 from src.data_io import transform as trans
 from src.utility import get_kernel, parse_model_name
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MODEL_MAPPING = {
     'MiniFASNetV1': MiniFASNetV1,
@@ -27,8 +28,19 @@ MODEL_MAPPING = {
 
 class Detection:
     def __init__(self):
-        caffemodel = "./resources/detection_model/Widerface-RetinaFace.caffemodel"
-        deploy = "./resources/detection_model/deploy.prototxt"
+        deploy = os.path.join(
+            BASE_DIR,
+            "resources",
+            "detection_model",
+            "deploy.prototxt"
+        )
+
+        caffemodel = os.path.join(
+            BASE_DIR,
+            "resources",
+            "detection_model",
+            "Widerface-RetinaFace.caffemodel"
+        )
         self.detector = cv2.dnn.readNetFromCaffe(deploy, caffemodel)
         self.detector_confidence = 0.6
 

@@ -42,7 +42,7 @@ class FaceDetector:
 
         box_w = x2 - x1
         box_h = y2 - y1
-        scale_factor = 2.7
+        scale_factor = 1.5
         center_x = x1 + box_w / 2.0
         center_y = y1 + box_h / 2.0
 
