@@ -5,17 +5,19 @@ import numpy as np
 import cv2
 import uuid
 import time
+import os
+from ..services.model_loader import detector,recognizer
 
-from ..services.detector_yolo import YOLOv12FaceDetector
-from ..services.recognizer_cvlface import CVLFaceRecognizer
 from ..services.attendance import find_employee_by_embedding, log_attendance
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
 from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks
 
 router = APIRouter()
-detector = YOLOv12FaceDetector()
-recognizer = CVLFaceRecognizer()
+
+
+
+
 
 
 class VerifyRequest(BaseModel):
@@ -53,6 +55,13 @@ async def verify(request: VerifyRequest, req: Request):
         image_bytes = base64.b64decode(b64)
         nparr = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if debug_id:
+            os.makedirs("/tmp/face_debug", exist_ok=True)
+            raw_path=f"/tmp/face_debug/verify_raw_{debug_id}.jpg"
+            cv2.imwrite(raw_path, img)
+            print(f"[VERIFY : {debug_id}] Raw image saved to {raw_path}")
+            print(f"[VERIFY:{debug_id}] Image min/max pixel: {img.min()}/{img.max()}")
+
     except Exception as e:
         raise HTTPException(400, detail={"code": "DECODE_ERROR", "message": f"Could not decode image: {e}"})
 
@@ -102,7 +111,8 @@ async def verify(request: VerifyRequest, req: Request):
         print(f"[VERIFY:{debug_id}] MediaPipe fallback → YOLO crop")
 
     # ── 4. Anti-spoof ──────────────────────────────────────────────────────
-    is_real, spoof_details = verify_real_face(face_crop_spoof)
+    # --- FIXED: Passed the required bbox argument to verify_real_face ---
+    is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
     if not is_real:
         print(f"[VERIFY:{debug_id}] SPOOF REJECTED: {spoof_details}")
         _spoof_error(spoof_details)

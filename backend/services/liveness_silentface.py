@@ -33,21 +33,31 @@ class SilentFaceLiveness:
         if self.debug:
             os.makedirs(settings.DEBUG_IMAGE_DIR, exist_ok=True)
 
-    def check_liveness(self, face_bgr, debug_id=None):
-        image = face_bgr.copy()
+    def check_liveness(self, full_image_bgr, bbox_x1y1x2y2, debug_id=None):
+        image = full_image_bgr.copy()
         prediction = np.zeros((1, 3))
 
         model_files = [f for f in os.listdir(MODEL_DIR) if f.endswith(".pth")]
         if not model_files:
             raise RuntimeError(f"No spoof models found in {MODEL_DIR}")
 
+        # Convert YOLO bbox [x1, y1, x2, y2] to SilentFace [x, y, w, h]
+        x1, y1, x2, y2 = bbox_x1y1x2y2
+        w = x2 - x1
+        h = y2 - y1
+        silentface_bbox = [int(x1), int(y1), int(w), int(h)]
+
+        if debug_id:
+            dbg=full_image_bgr.copy()
+            cv2.rectangle(dbg,(x1,y1),(x2,y2),(0,255,0),2)
+            cv2.imwrite(f"/tmp/face_debug/silent_bbox_{debug_id}.jpg",dbg)
         for model_name in model_files:
             model_path = MODEL_DIR / model_name
             h_input, w_input, model_type, scale = parse_model_name(model_name)
 
             param = {
                 "org_img": image,
-                "bbox": [0, 0, image.shape[1], image.shape[0]],
+                "bbox": silentface_bbox,  # Pass the real face coordinates here
                 "scale": scale,
                 "out_w": w_input,
                 "out_h": h_input,
@@ -58,8 +68,12 @@ class SilentFaceLiveness:
             prediction += self.model.predict(img_crop, str(model_path))
 
         label = int(np.argmax(prediction))
-        confidence = float(prediction[0][label] / 2.0)
+        value = prediction[0][label] / 2.0  # Normalized confidence
+
+        # In SilentFace, label == 1 is Live Face; 0 and 2 are Spoof Faces
         is_live = (label == 1)
 
-        print(f"[DEBUG] SilentFace => label={label}, conf={confidence:.3f}, is_live={is_live}")
-        return is_live, confidence
+        if self.debug:
+            print(f"[DEBUG] SilentFace => label={label}, conf={value:.3f}, is_live={is_live}")
+
+        return is_live, value

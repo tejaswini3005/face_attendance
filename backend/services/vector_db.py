@@ -54,7 +54,7 @@ class QdrantDB:
                         return match.payload["employee_id"], match.score
 
                 # If no match crosses the 0.90 threshold, return the top one so the logs show what it was closest to
-                return results[0].payload["employee_id"], results[0].score
+                return None, None
 
         except Exception as e:
             print(f"[ERROR] Qdrant search failed: {e}")

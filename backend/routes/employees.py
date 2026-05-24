@@ -4,11 +4,10 @@ import numpy as np
 import cv2
 import uuid
 from typing import List
+import os
 
-from ..services.detector_yolo import YOLOv12FaceDetector
-from ..services.recognizer_cvlface import CVLFaceRecognizer
+from ..services.model_loader import detector,recognizer
 
-# --- 1. IMPORT LIVENESS PIPELINE ---
 from ..services.antispoof.spoof_pipeline import verify_real_face
 
 from ..services.attendance import (
@@ -19,23 +18,19 @@ from ..services.attendance import (
     update_employee_embedding,
     get_employee_status,
     employee_exists,
-    # --- 2. IMPORT FACE MATCHING CHECKER ---
     find_employee_by_embedding, 
 )
 from ..config import settings
 from ..auth import get_current_user, require_role
+from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks
 
 router = APIRouter()
 
-detector = YOLOv12FaceDetector()
-recognizer = CVLFaceRecognizer()
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-# --- 3. MODIFIED: Added check_liveness flag ---
 def _extract_embedding(img: np.ndarray, debug_id: str | None = None, check_liveness: bool = False):
     """Detect face, optionally check liveness, and return embedding, or raise HTTPException."""
     detection = detector.detect(img, debug_id=debug_id)
@@ -49,12 +44,14 @@ def _extract_embedding(img: np.ndarray, debug_id: str | None = None, check_liven
     if face_crop.size == 0:
         raise HTTPException(400, "Invalid face crop")
         
-    # --- NEW: Run Anti-Spoofing Check at Registration Time ---
     if check_liveness:
-        is_real, spoof_results = verify_real_face(face_crop)
+        # ─── FIXED ─────────────────────────────────────────────────────────
+        # Pass the full, uncropped 'img' here. The absolute bounding box coordinates 
+        # (bbox) are mapped to the scale of the full frame, NOT the face crop!
+        # ───────────────────────────────────────────────────────────────────
+        is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
         if not is_real:
-            # Extract the specific reason (e.g., screen detection or texture fail)
-            reason = spoof_results.get("reason", "Spoofing attempt detected")
+            reason = spoof_details.get("reason", "Spoofing attempt detected")
             print(f"[REJECT REGISTRATION] Liveness failed. Reason: {reason}")
             raise HTTPException(400, f"Registration rejected: {reason}")
 
@@ -96,11 +93,15 @@ async def register(
         raise HTTPException(400, f"Employee with ID {employee_id} already exists")
 
     img = _decode_image(await file.read())
+    if debug_id:
+        os.makedirs("/tmp/face_debug",exist_ok=True)
+        raw_path = f"/tmp/face_debug/register_raw_{debug_id}.jpg"
+        cv2.imwrite(raw_path,img)
+        print(f"[REG : {debug_id}] Raw image saved to {raw_path}")
+        print(f"[VERIFY:{debug_id}] Image min/max pixel: {img.min()}/{img.max()}")
     
-    # --- 4. MODIFIED: Force check_liveness=True to block phone/dummy faces ---
     embedding = _extract_embedding(img, debug_id, check_liveness=True)
     
-    # --- 5. NEW: Check if this face is already registered to someone else ---
     existing_employee = await find_employee_by_embedding(embedding)
     if existing_employee:
         ex_id = existing_employee["employee_id"]
@@ -188,7 +189,6 @@ async def update_face(
     for file in files:
         try:
             img = _decode_image(await file.read())
-            # --- 6. MODIFIED: Also protect the update face feature from spoofs ---
             emb = _extract_embedding(img, check_liveness=True)
             embeddings_list.append(emb)
         except HTTPException:
@@ -197,11 +197,9 @@ async def update_face(
     if not embeddings_list:
         raise HTTPException(400, f"No valid, live faces found in {failed} uploaded image(s)")
 
-    # Average + L2-normalise for a robust embedding
     summed = np.sum(embeddings_list, axis=0)
-    robust_embedding = summed / np.linalg.norm(summed)
+    robust_embedding = (summed / np.linalg.norm(summed)).tolist()
 
-    # --- 7. NEW: Ensure the updated face doesn't conflict with another employee ---
     existing_employee = await find_employee_by_embedding(robust_embedding)
     if existing_employee and existing_employee["employee_id"] != emp_id:
         raise HTTPException(
@@ -242,7 +240,6 @@ async def get_stats(_=Depends(require_role("super"))):
     employees = await list_employees()
     logs = await fetch_logs()
 
-    # employees with at least one log
     logged_ids = {log["employee_id"] for log in logs} if logs else set()
 
     return {

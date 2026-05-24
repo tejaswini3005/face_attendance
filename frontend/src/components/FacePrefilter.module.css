@@ -93,3 +93,19 @@
   background: #e0bc97;
   cursor: wait;
 }
+.controls {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin: 10px 0;
+}
+.actionBtn,
+.captureBtn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.actionBtn { background: #4a90d9; color: white; }
+.captureBtn { background: #27ae60; color: white; }

@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .routes import employees, attendance, auth, users
 from .config import settings
-
+import os
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 app = FastAPI(
     title="Face Attendance System",
     version="1.0.0",

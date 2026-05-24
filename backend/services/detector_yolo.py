@@ -13,24 +13,35 @@ class YOLOv12FaceDetector:
         model_path = os.path.normpath(model_path)
         print(f"[DEBUG] Loading YOLO ONNX model from: {model_path}")
 
+        # Configure ONNX to play nicely with PyTorch by limiting its VRAM allocation
+        cuda_options = {
+            "device_id": 0,
+            "arena_extend_strategy": "kNextPowerOfTwo",
+            "gpu_mem_limit": 1 * 1024 * 1024 * 1024,  # Limit ONNX to 1 GB of VRAM
+            "cudnn_conv_algo_search": "EXHAUSTIVE",
+            "do_copy_in_default_stream": True,
+        }
+
         self.session = ort.InferenceSession(
             model_path,
-            providers=['CUDAExecutionProvider', 'CPUExecutionProvider']
+            providers=[
+                ('CUDAExecutionProvider', cuda_options),
+                'CPUExecutionProvider'
+            ]
         )
         self.input_name = self.session.get_inputs()[0].name
 
-        # Detect model output width so we know whether keypoints are present.
-        # A full YOLOv8/v12-face model outputs 15 values per anchor:
-        #   4 bbox + 1 conf + 10 keypoint coords
-        # Some exported variants only output 5 (bbox + conf, no keypoints).
         test_input = np.zeros((1, 3, 640, 640), dtype=np.float32)
         test_out = self.session.run(None, {self.input_name: test_input})[0]
-        self._pred_width = test_out.shape[-1]   # anchors-last layout: (1, W, 8400) or (1, 8400, W)
-        # Handle transposed layout
+        
+        # Handle transposed layout and correctly track attribute width
         if test_out.ndim == 3 and test_out.shape[1] < test_out.shape[2]:
             self._transposed = True
+            self._pred_width = test_out.shape[1]
         else:
             self._transposed = False
+            self._pred_width = test_out.shape[-1]
+            
         print(f"[DEBUG] YOLO output shape={test_out.shape}, pred_width={self._pred_width}, transposed={self._transposed}")
 
         self.debug = settings.DEBUG
@@ -47,39 +58,71 @@ class YOLOv12FaceDetector:
 
         raw = self.session.run(None, {self.input_name: img_input})[0]
 
-        # Normalise to shape (N_anchors, pred_width)
+        # Normalize to shape (N_anchors, pred_width)
         if self._transposed:
-            predictions = raw[0].T          # (W, 8400) → (8400, W)
+            predictions = raw[0].T
+            confs = predictions[:, 4]
+            max_conf = float(np.max(confs))
+            high_conf_mask = confs > 0.5
+            num_candidates = int(np.sum(high_conf_mask))
+            print(f"[DEBUG] YOLO max confidence ={max_conf:.4f}, candidates >0.5 = {num_candidates}")
+            
+            if num_candidates == 0:
+                print("[DEBUG] No bounding boxes pass confidence threshold. Check input image or model threshold.")
+            
+            if self.debug and debug_id:
+                resized_debug_path = f"/tmp/yolo_resized_{debug_id}.png"
+                cv2.imwrite(resized_debug_path, cv2.cvtColor(img_resized, cv2.COLOR_RGB2BGR))
+                print(f"[DEBUG] Saved YOLO input (640x640 BGR-corrected) to {resized_debug_path}")
         else:
-            predictions = raw[0]            # (8400, W)
+            predictions = raw[0]            # (300, 6) or (8400, W)
 
-        boxes, scores, kpts = [], [], []
+        # Vectorized Pre-filtering (Index 4 is score/conf in both layouts)
+        confs = predictions[:, 4]
+        valid_mask = confs >= 0.5
+        valid_preds = predictions[valid_mask]
 
-        for pred in predictions:
-            # Support both (cx,cy,w,h,conf,...) and (x1,y1,x2,y2,conf,...) layouts.
-            # YOLOv8-face uses cx,cy,w,h; convert to x1,y1,x2,y2.
-            cx, cy, w, h, conf = pred[0], pred[1], pred[2], pred[3], pred[4]
-            if conf < 0.5:
-                continue
+        if len(valid_preds) == 0:
+            print("[DEBUG] YOLO: No face detected")
+            return None
+
+        scores = valid_preds[:, 4].astype(float).tolist()
+
+        # ---- Dynamic Layout Parsing ----
+        if self._pred_width == 6:
+            # End-to-End Format: Already [x1, y1, x2, y2]
+            x1 = valid_preds[:, 0]
+            y1 = valid_preds[:, 1]
+            x2 = valid_preds[:, 2]
+            y2 = valid_preds[:, 3]
+            w = x2 - x1
+            h = y2 - y1
+        else:
+            # Anchor-based Format: [cx, cy, w, h]
+            cx = valid_preds[:, 0]
+            cy = valid_preds[:, 1]
+            w = valid_preds[:, 2]
+            h = valid_preds[:, 3]
             x1 = cx - w / 2
             y1 = cy - h / 2
             x2 = cx + w / 2
             y2 = cy + h / 2
-            boxes.append([x1, y1, x2, y2])
-            scores.append(float(conf))
-            kp_raw = pred[5:15] if len(pred) >= 15 else []
-            kpts.append(kp_raw)
 
-        if not boxes:
-            print("[DEBUG] YOLO: No face detected")
-            return None
+        # Format arrays for final processing
+        boxes = np.column_stack((x1, y1, x2, y2)).tolist()
+        nms_boxes = np.column_stack((x1, y1, w, h)).tolist()
 
-        indices = cv2.dnn.NMSBoxes(boxes, scores, 0.5, 0.45)
+        indices = cv2.dnn.NMSBoxes(nms_boxes, scores, 0.5, 0.45)
         if len(indices) == 0:
             return None
 
+        if isinstance(indices, np.ndarray):
+            indices = indices.flatten()
+        else:
+            indices = [int(i) for i in indices]
+
         best_idx = max(
-            indices.flatten(),
+            indices,
             key=lambda i: (boxes[i][2] - boxes[i][0]) * (boxes[i][3] - boxes[i][1])
         )
 
@@ -90,34 +133,64 @@ class YOLOv12FaceDetector:
             int(b[0] * scale_x), int(b[1] * scale_y),
             int(b[2] * scale_x), int(b[3] * scale_y)
         ]
-        # Clamp to image bounds
+        
+        # Clamp coordinates to image boundaries
         bbox[0] = max(0, bbox[0])
         bbox[1] = max(0, bbox[1])
         bbox[2] = min(original_w - 1, bbox[2])
         bbox[3] = min(original_h - 1, bbox[3])
 
-        # ---- KEYPOINTS ----
-        kp_data = kpts[best_idx]
+        # ---- Keypoints Extract ----
+        if self._pred_width >= 15:
+            kp_data = valid_preds[best_idx, 5:15]
+        else:
+            kp_data = []  # e2e models with width 6 don't package raw keypoints
+
         if len(kp_data) == 10:
             keypoints = np.array(kp_data).reshape(5, 2)
             keypoints[:, 0] *= scale_x
             keypoints[:, 1] *= scale_y
             print("[DEBUG] YOLO: Using model keypoints")
         else:
-            # Model has no keypoint head — derive approximate 5-point landmarks
-            # from the bounding box geometry. These are good enough for CVLFace
-            # alignment; MediaPipe will handle the spoof crop separately.
-            x1, y1, x2, y2 = bbox
-            fw = x2 - x1
-            fh = y2 - y1
-            keypoints = np.array([
-                [x1 + fw * 0.30, y1 + fh * 0.30],   # left eye
-                [x1 + fw * 0.70, y1 + fh * 0.30],   # right eye
-                [x1 + fw * 0.50, y1 + fh * 0.50],   # nose
-                [x1 + fw * 0.35, y1 + fh * 0.70],   # left mouth
-                [x1 + fw * 0.65, y1 + fh * 0.70],   # right mouth
-            ], dtype=np.float32)
-            print("[DEBUG] YOLO: Using bbox-derived keypoints (model has no keypoint head)")
+            print("[DEBUG] YOLO: No keypoints from model. Falling back to MediaPipe...")
+            try:
+                from ..utils.alignment import get_face_landmarks 
+                
+                mp_kps = get_face_landmarks(image_bgr)
+                
+                if isinstance(mp_kps, dict):
+                    key_list = [
+                        mp_kps.get('left_eye', mp_kps.get('left_eye_center')),
+                        mp_kps.get('right_eye', mp_kps.get('right_eye_center')),
+                        mp_kps.get('nose', mp_kps.get('nose_tip')),
+                        mp_kps.get('mouth_left', mp_kps.get('left_lip')),
+                        mp_kps.get('mouth_right', mp_kps.get('right_lip'))
+                    ]
+                    
+                    if all(k is not None for k in key_list):
+                        keypoints = np.array(key_list, dtype=np.float32)
+                        print("[DEBUG] YOLO: Successfully mapped true facial landmarks from Dict")
+                    else:
+                        raise ValueError("Missing keys in landmark dictionary")
+
+                elif isinstance(mp_kps, (list, tuple, np.ndarray)) and len(mp_kps) == 5:
+                    keypoints = np.array(mp_kps, dtype=np.float32)
+                    print("[DEBUG] YOLO: Successfully mapped true facial landmarks from List")
+                else:
+                    raise ValueError("Unrecognized landmark format")
+
+            except Exception as e:
+                print(f"[DEBUG] MediaPipe fallback failed ({e}). Using bbox math.")
+                x1_b, y1_b, x2_b, y2_b = bbox
+                fw = x2_b - x1_b
+                fh = y2_b - y1_b
+                keypoints = np.array([
+                    [x1_b + fw * 0.30, y1_b + fh * 0.30],   # left eye
+                    [x1_b + fw * 0.70, y1_b + fh * 0.30],   # right eye
+                    [x1_b + fw * 0.50, y1_b + fh * 0.50],   # nose
+                    [x1_b + fw * 0.35, y1_b + fh * 0.70],   # left mouth
+                    [x1_b + fw * 0.65, y1_b + fh * 0.70],   # right mouth
+                ], dtype=np.float32)
 
         # Debug drawing
         if self.debug and debug_id:

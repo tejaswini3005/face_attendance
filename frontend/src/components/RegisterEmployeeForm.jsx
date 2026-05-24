@@ -57,15 +57,11 @@ export function RegisterEmployeeForm({ onRegister, onCancel, initialName = '' })
         />
       </div>
       <div className={styles.cameraArea}>
-        {isFormValid ? (
-          <FacePrefilter onCaptureReady={handleCapture} />
-        ) : (
-          <p className={styles.hint}>Enter valid 6-digit LMS ID and full name to enable camera.</p>
-        )}
+        <FacePrefilter onCaptureReady={handleCapture} />
       </div>
       {loading && <div className={styles.loading}><Spinner /> Registering…</div>}
       <StatusBanner message={status} onDismiss={() => setStatus('')} />
       <button onClick={onCancel} className={styles.cancelBtn}>Cancel</button>
     </div>
   );
-}
+};
