@@ -8,12 +8,57 @@ import time
 import os
 from ..services.model_loader import detector,recognizer
 
-from ..services.attendance import find_employee_by_embedding, log_attendance
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
 from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks
-
+from ..services.attendance import verify_employee_face, log_attendance
 router = APIRouter()
+
+def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
+    """Use YOLO keypoints if valid, then MediaPipe, then bbox-based estimation."""
+    # 1. Try YOLO keypoints if present
+    if yolo_kpts is not None:
+        kpts = np.array(yolo_kpts, dtype=np.float32)
+        if kpts.ndim == 1:
+            if kpts.size == 10:
+                kpts = kpts.reshape(5, 2)
+            elif kpts.size == 15:
+                kpts = kpts.reshape(5, 3)[:, :2]
+        if kpts.ndim == 2 and kpts.shape == (5, 3):
+            kpts = kpts[:, :2]
+        if kpts.shape == (5, 2) and not np.isnan(kpts).any():
+            # Validate keypoints are within reasonable bounds relative to bbox
+            x1, y1, x2, y2 = bbox
+            if np.all(kpts >= [x1, y1]) and np.all(kpts <= [x2, y2]):
+                return kpts
+
+    # 2. Try MediaPipe Fallback
+    try:
+        mp_kpts = get_face_landmarks(img)
+        if mp_kpts is not None:
+            kpts = np.array([
+                mp_kpts["left_eye"], mp_kpts["right_eye"], mp_kpts["nose"],
+                mp_kpts["mouth_left"], mp_kpts["mouth_right"]
+            ], dtype=np.float32)
+            if not np.isnan(kpts).any():
+                print(f"[RECOVERY:{debug_id}] MediaPipe landmarks obtained.")
+                return kpts
+    except Exception as e:
+        print(f"[WARN:{debug_id}] MediaPipe unavailable: {e}")
+
+    # 3. Geometry-based landmark estimation using bbox proportions
+    x1, y1, x2, y2 = bbox
+    w, h = x2 - x1, y2 - y1
+    print(f"[RECOVERY:{debug_id}] Using bbox-proportional landmarks (w={w:.0f}, h={h:.0f})")
+    
+    # These proportions are based on typical face geometry relative to detection box
+    return np.array([
+        [x1 + 0.35 * w, y1 + 0.35 * h],  # Left eye (slightly inward from edge)
+        [x1 + 0.65 * w, y1 + 0.35 * h],  # Right eye
+        [x1 + 0.50 * w, y1 + 0.55 * h],  # Nose tip (lower center)
+        [x1 + 0.40 * w, y1 + 0.80 * h],  # Left mouth corner
+        [x1 + 0.60 * w, y1 + 0.80 * h]   # Right mouth corner
+    ], dtype=np.float32)
 
 
 
@@ -21,6 +66,7 @@ router = APIRouter()
 
 
 class VerifyRequest(BaseModel):
+    employee_id: str
     image: str
 
 
@@ -55,12 +101,7 @@ async def verify(request: VerifyRequest, req: Request):
         image_bytes = base64.b64decode(b64)
         nparr = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        if debug_id:
-            os.makedirs("/tmp/face_debug", exist_ok=True)
-            raw_path=f"/tmp/face_debug/verify_raw_{debug_id}.jpg"
-            cv2.imwrite(raw_path, img)
-            print(f"[VERIFY : {debug_id}] Raw image saved to {raw_path}")
-            print(f"[VERIFY:{debug_id}] Image min/max pixel: {img.min()}/{img.max()}")
+        
 
     except Exception as e:
         raise HTTPException(400, detail={"code": "DECODE_ERROR", "message": f"Could not decode image: {e}"})
@@ -100,8 +141,19 @@ async def verify(request: VerifyRequest, req: Request):
 
     print(f"[VERIFY:{debug_id}] YOLO bbox={bbox}, score={detection['score']:.3f}, area_ratio={face_area/image_area:.2f}")
 
-    # ── 3. Aligned crop (MediaPipe) ────────────────────────────────────────
+    # Adaptive verification threshold for lower-quality inputs.
+    match_threshold = max(settings.MATCH_THRESHOLD, 0.78)
+    if face_area / image_area < 0.06:
+        match_threshold = max(0.70, match_threshold - 0.03)
+        print(f"[VERIFY:{debug_id}] Low face area ({face_area/image_area:.2f}), lowering match threshold to {match_threshold:.2f}")
+
+    # If MediaPipe landmarks were unavailable, allow a slightly lower cosine similarity.
     landmarks = get_face_landmarks(img)
+    if landmarks is None:
+        match_threshold = max(0.70, match_threshold - 0.03)
+        print(f"[VERIFY:{debug_id}] No MediaPipe landmarks available, lowering match threshold to {match_threshold:.2f}")
+
+    # ── 3. Aligned crop (MediaPipe) ────────────────────────────────────────
     if landmarks is not None:
         _mp_crop = crop_face_with_landmarks(img, landmarks)
         face_crop_spoof = _mp_crop if _mp_crop is not None else raw_face_crop
@@ -111,8 +163,7 @@ async def verify(request: VerifyRequest, req: Request):
         print(f"[VERIFY:{debug_id}] MediaPipe fallback → YOLO crop")
 
     # ── 4. Anti-spoof ──────────────────────────────────────────────────────
-    # --- FIXED: Passed the required bbox argument to verify_real_face ---
-    is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
+    is_real, spoof_details = verify_real_face(img, bbox, face_crop_bgr=face_crop_spoof, debug_id=debug_id)
     if not is_real:
         print(f"[VERIFY:{debug_id}] SPOOF REJECTED: {spoof_details}")
         _spoof_error(spoof_details)
@@ -120,22 +171,35 @@ async def verify(request: VerifyRequest, req: Request):
     print(f"[VERIFY:{debug_id}] Liveness OK — final={spoof_details.get('final', '?')}")
 
     # ── 5. Embedding ───────────────────────────────────────────────────────
-    keypoints_rel = keypoints_abs - np.array([[x1, y1]])
+    try:
+        keypoints_abs_np = _get_robust_landmarks(img, bbox, keypoints_abs, debug_id=debug_id)
+        if keypoints_abs_np.shape != (5, 2):
+            raise ValueError("Expected 5x2 landmark coordinates")
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"\n[ERROR KEYPOINTS] Robust landmark extraction failed: {e}")
+        raise HTTPException(400, detail={"code": "KEYPOINT_ERROR", "message": f"Invalid facial keypoints format: {e}"})
+
+    keypoints_rel = keypoints_abs_np - np.array([x1, y1], dtype=np.float32)
+    
     try:
         embedding = recognizer.get_embedding(raw_face_crop, keypoints_rel, debug_id=debug_id)
     except Exception as e:
         raise HTTPException(500, detail={"code": "EMBEDDING_ERROR", "message": f"Feature extraction failed: {e}"})
 
-    # ── 6. Search ──────────────────────────────────────────────────────────
-    employee = await find_employee_by_embedding(embedding)
-    if not employee:
+    # ── 6. 1:1 Targeted Search ─────────────────────────────────────────────
+    # Replaced 1:N search with our optimized 1:1 verification
+    employee = await verify_employee_face(request.employee_id, embedding, threshold=match_threshold)
+    
+    if not employee or not employee.get("verified"):
         raise HTTPException(404, detail={
             "code": "FACE_NOT_RECOGNIZED",
-            "message": "Face not recognized. Please register first or try again in better lighting.",
+            "message": "Face does not match the provided Employee ID or falls below similarity threshold.",
         })
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ Matched {employee['employee_id']} ({employee['name']}) "
+    print(f"[VERIFY:{debug_id}] ✅ Verified {employee['employee_id']} ({employee['name']}) "
           f"dist={employee['distance']:.4f} in {elapsed}ms")
 
     # ── 7. Log ─────────────────────────────────────────────────────────────
@@ -149,6 +213,7 @@ async def verify(request: VerifyRequest, req: Request):
         "processing_ms": elapsed,
     }
 
+    
 
 @router.get("/logs")
 async def get_attendance_logs():
@@ -164,25 +229,3 @@ async def get_employee_logs(employee_id: str):
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"No logs for {employee_id}"})
     return logs
 
-
-async def get_employee_status(employee_id: str):
-    from sqlalchemy import text
-    from ..database import AsyncSessionLocal
-    async with AsyncSessionLocal() as session:
-        emp = (await session.execute(
-            text("SELECT name, created_at FROM employees WHERE employee_id = :eid"),
-            {"eid": employee_id}
-        )).fetchone()
-        if not emp:
-            return {"exists": False, "verified": False, "timestamp": None}
-        log = (await session.execute(
-            text("SELECT timestamp FROM attendance_logs WHERE employee_id = :eid ORDER BY timestamp DESC LIMIT 1"),
-            {"eid": employee_id}
-        )).fetchone()
-        return {
-            "exists": True,
-            "verified": log is not None,
-            "timestamp": str(log[0]) if log else None,
-            "name": emp[0],
-            "registered_at": str(emp[1]),
-        }

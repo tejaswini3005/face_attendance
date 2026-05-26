@@ -21,15 +21,17 @@ class Settings(BaseSettings):
 
     # Models
     MODEL_DIR: str = str(BASE_DIR / "models")
-    YOLO_MODEL: str = str(BASE_DIR / "models" / "yolov12l-face.onnx")
+    YOLO_MODEL: str = str(BASE_DIR / "models" / "yolov12n-face.onnx")  
     CVLFACE_MODEL: str = str(BASE_DIR / "models" / "cvlface" / "vit_base_kprpe.pt")
     SILENT_FACE_MODEL: str = str(
-        PROJECT_ROOT / "Silent-Face-Anti-Spoofing" / "Anti_Spoof_models" / "2.7_80x80_MiniFASNetV2.pth"
-    )
+        BASE_DIR / "models" / "Silent-Face-Anti-Spoofing" / "resources" / "anti_spoof_models" / "2.7_80x80_MiniFASNetV2.pth"
+    ) 
     DEPTH_MODEL: str = str(BASE_DIR / "models" / "depth_anything_v2_vits.onnx")
 
     # Thresholds
-    MATCH_THRESHOLD: float = 0.45
+    # Use a stricter cosine similarity threshold for stable face matching,
+    # but tune this value based on your registration and verification image quality.
+    MATCH_THRESHOLD: float = 0.78
     LIVENESS_THRESHOLD: float = 0.5
 
     # Debug

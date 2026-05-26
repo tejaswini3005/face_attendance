@@ -40,9 +40,6 @@ def verify_real_face(full_image_bgr, bbox_x1y1x2y2, face_crop_bgr=None, debug_id
         h, w = full_image_bgr.shape[:2]
         face_crop_bgr = full_image_bgr[max(0,y1):min(h,y2), max(0,x1):min(w,x2)]
 
-    if debug_id:
-        cv2.imwrite(f"/tmp/spoof_face_{debug_id}.jpg", face_crop_bgr)
-        print(f"[DEBUG] Spoof check using face crop saved to /tmp/spoof_face_{debug_id}.jpg")
 
     depth_score  = check_depth(face_crop_bgr)
     screen_score = detect_screen_artifacts(face_crop_bgr)

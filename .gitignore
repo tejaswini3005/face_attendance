@@ -52,3 +52,19 @@ __pycache__/
 
 # Environment
 .env
+venv/
+__pycache__/
+*.pyc
+
+qdrant_data/
+.qdrant-initialized
+
+debug_*.jpg
+
+*.tar.gz
+
+node_modules/
+
+frontend/node_modules/
+
+storage.sqlite
