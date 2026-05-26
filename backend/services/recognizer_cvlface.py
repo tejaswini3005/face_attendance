@@ -52,14 +52,18 @@ class CVLFaceRecognizer:
         if not valid:
             # Keypoints are unreliable, use simple resize
             aligned = cv2.resize(face_crop_bgr, (112, 112))
-            return aligned, src_pts * (112 / max(face_crop_bgr.shape[:2]))
+            h, w = face_crop_bgr.shape[:2]
+            scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
+            return aligned, src_pts * scale
         
         # Try affine alignment with RANSAC-like robustness
         try:
             tform = cv2.estimateAffinePartial2D(src_pts, dst_pts, method=cv2.LMEDS)[0]
             if tform is None:
                 aligned = cv2.resize(face_crop_bgr, (112, 112))
-                return aligned, src_pts * (112 / max(face_crop_bgr.shape[:2]))
+                h, w = face_crop_bgr.shape[:2]
+                scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
+                return aligned, src_pts * scale
             
             aligned = cv2.warpAffine(face_crop_bgr, tform, (112, 112))
             ones = np.column_stack((src_pts, np.ones(src_pts.shape[0])))
@@ -68,7 +72,9 @@ class CVLFaceRecognizer:
         except Exception as e:
             # Alignment failed, fallback to resize
             aligned = cv2.resize(face_crop_bgr, (112, 112))
-            return aligned, src_pts * (112 / max(face_crop_bgr.shape[:2]))
+            h, w = face_crop_bgr.shape[:2]
+            scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
+            return aligned, src_pts * scale
 
     def get_embedding(self, face_crop_bgr, keypoints_5_rel, debug_id=None):
         aligned_face, aligned_kps = self._align_face(face_crop_bgr, keypoints_5_rel)

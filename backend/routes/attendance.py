@@ -6,13 +6,28 @@ import cv2
 import uuid
 import time
 import os
-from ..services.model_loader import detector,recognizer
+from typing import Optional, List
 
+from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks
+from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks, crop_face_with_landmarks_with_origin
 from ..services.attendance import verify_employee_face, log_attendance
+
 router = APIRouter()
+
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
+
+class VerifyRequest(BaseModel):
+    employee_id: str
+    image: Optional[str] = None       # Single image (backward compatibility)
+    images: Optional[List[str]] = None  # Multiple images (3 recommended)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
     """Use YOLO keypoints if valid, then MediaPipe, then bbox-based estimation."""
@@ -61,13 +76,86 @@ def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
     ], dtype=np.float32)
 
 
+def _check_image_quality(img, debug_id=""):
+    """Validate image brightness and blur to reject low-quality captures."""
+    # Check brightness (too dark or too bright)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    brightness = np.mean(gray)
+    if brightness < 40:
+        print(f"[QUALITY:{debug_id}] Rejected: Image too dark (brightness={brightness:.0f})")
+        return False, "Image too dark. Please ensure adequate lighting."
+    if brightness > 220:
+        print(f"[QUALITY:{debug_id}] Rejected: Image too bright (brightness={brightness:.0f})")
+        return False, "Image too bright. Please adjust lighting."
+    
+    # Check blur using Laplacian variance (higher = sharper)
+    laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+    if laplacian_var < 80:  # Threshold for blur detection
+        print(f"[QUALITY:{debug_id}] Rejected: Image too blurry (sharpness={laplacian_var:.1f})")
+        return False, "Image too blurry. Please hold still and try again."
+    
+    print(f"[QUALITY:{debug_id}] Image OK (brightness={brightness:.0f}, sharpness={laplacian_var:.1f})")
+    return True, None
 
 
+def _decode_base64_image(b64_data: str) -> np.ndarray:
+    """Decode base64 image string to numpy array."""
+    b64 = b64_data.split(',')[1] if ',' in b64_data else b64_data
+    image_bytes = base64.b64decode(b64)
+    nparr = np.frombuffer(image_bytes, np.uint8)
+    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    return img
 
 
-class VerifyRequest(BaseModel):
-    employee_id: str
-    image: str
+def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple:
+    """Extract embedding from a single image. Returns (embedding, success, error_msg)."""
+    try:
+        detection = detector.detect(img, debug_id=debug_id)
+        if not detection:
+            return None, False, "No face detected in this image"
+            
+        bbox = detection["bbox"]
+        x1, y1, x2, y2 = map(int, bbox)
+        h, w_img = img.shape[:2]
+        
+        face_crop = img[max(0, y1):min(h, y2), max(0, x1):min(w_img, x2)]
+        if face_crop.size == 0:
+            return None, False, "Face crop failed"
+        
+        kpts_abs = _get_robust_landmarks(img, bbox, detection.get("keypoints_5"), debug_id)
+        
+        # Liveness check
+        is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
+        if not is_real:
+            return None, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
+        
+        crop_origin = np.array([x1, y1], dtype=np.float32)
+        face_crop_selected = face_crop
+        
+        try:
+            face_crop_candidate, origin_candidate = crop_face_with_landmarks_with_origin(
+                img,
+                {
+                    "left_eye": kpts_abs[0],
+                    "right_eye": kpts_abs[1],
+                    "nose": kpts_abs[2],
+                    "mouth_left": kpts_abs[3],
+                    "mouth_right": kpts_abs[4],
+                },
+                out_size=224,
+            )
+            if face_crop_candidate is not None and face_crop_candidate.size > 0:
+                face_crop_selected = face_crop_candidate
+                crop_origin = np.array(origin_candidate, dtype=np.float32)
+        except Exception as e:
+            print(f"[DEBUG:{debug_id}] Landmark crop fallback: {e}")
+        
+        keypoints_rel = kpts_abs - crop_origin
+        embedding = recognizer.get_embedding(face_crop_selected, keypoints_rel, debug_id=debug_id)
+        
+        return embedding, True, None
+    except Exception as e:
+        return None, False, str(e)
 
 
 def _spoof_error(spoof_details: dict):
@@ -88,109 +176,106 @@ def _spoof_error(spoof_details: dict):
         }
     )
 
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
 
 @router.post("/verify")
-async def verify(request: VerifyRequest, req: Request):
+async def verify(request: VerifyRequest, req: Request = None):
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8] if settings.DEBUG else None
     print(f"\n[VERIFY:{debug_id}] ── START ──────────────────────────────")
 
-    # ── 1. Decode ──────────────────────────────────────────────────────────
-    try:
-        b64 = request.image.split(',')[1] if ',' in request.image else request.image
-        image_bytes = base64.b64decode(b64)
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        
-
-    except Exception as e:
-        raise HTTPException(400, detail={"code": "DECODE_ERROR", "message": f"Could not decode image: {e}"})
-
-    if img is None:
-        raise HTTPException(400, detail={"code": "DECODE_ERROR", "message": "Invalid or corrupt image data"})
-
-    h, w = img.shape[:2]
-    if h < 100 or w < 100:
-        raise HTTPException(400, detail={"code": "IMAGE_TOO_SMALL", "message": f"Image too small ({w}x{h}). Minimum 100x100."})
-
-    print(f"[VERIFY:{debug_id}] Image {w}x{h}")
-
-    # ── 2. Face detection ──────────────────────────────────────────────────
-    detection = detector.detect(img, debug_id=debug_id)
-    if not detection:
-        raise HTTPException(400, detail={
-            "code": "NO_FACE_DETECTED",
-            "message": "No face detected. Please ensure your face is clearly visible and well-lit.",
-        })
-
-    bbox = detection['bbox']
-    keypoints_abs = detection['keypoints_5']
-    x1, y1, x2, y2 = map(int, bbox)
-    raw_face_crop = img[y1:y2, x1:x2]
-
-    if raw_face_crop.size == 0:
-        raise HTTPException(400, detail={"code": "CROP_ERROR", "message": "Face crop failed. Please try again."})
-
-    face_area = (x2 - x1) * (y2 - y1)
-    image_area = h * w
-    if face_area / image_area < 0.03:
-        raise HTTPException(400, detail={
-            "code": "FACE_TOO_SMALL",
-            "message": "Face is too far from camera. Please move closer.",
-        })
-
-    print(f"[VERIFY:{debug_id}] YOLO bbox={bbox}, score={detection['score']:.3f}, area_ratio={face_area/image_area:.2f}")
-
-    # Adaptive verification threshold for lower-quality inputs.
-    match_threshold = max(settings.MATCH_THRESHOLD, 0.78)
-    if face_area / image_area < 0.06:
-        match_threshold = max(0.70, match_threshold - 0.03)
-        print(f"[VERIFY:{debug_id}] Low face area ({face_area/image_area:.2f}), lowering match threshold to {match_threshold:.2f}")
-
-    # If MediaPipe landmarks were unavailable, allow a slightly lower cosine similarity.
-    landmarks = get_face_landmarks(img)
-    if landmarks is None:
-        match_threshold = max(0.70, match_threshold - 0.03)
-        print(f"[VERIFY:{debug_id}] No MediaPipe landmarks available, lowering match threshold to {match_threshold:.2f}")
-
-    # ── 3. Aligned crop (MediaPipe) ────────────────────────────────────────
-    if landmarks is not None:
-        _mp_crop = crop_face_with_landmarks(img, landmarks)
-        face_crop_spoof = _mp_crop if _mp_crop is not None else raw_face_crop
-        print(f"[VERIFY:{debug_id}] MediaPipe crop OK")
-    else:
-        face_crop_spoof = raw_face_crop
-        print(f"[VERIFY:{debug_id}] MediaPipe fallback → YOLO crop")
-
-    # ── 4. Anti-spoof ──────────────────────────────────────────────────────
-    is_real, spoof_details = verify_real_face(img, bbox, face_crop_bgr=face_crop_spoof, debug_id=debug_id)
-    if not is_real:
-        print(f"[VERIFY:{debug_id}] SPOOF REJECTED: {spoof_details}")
-        _spoof_error(spoof_details)
-
-    print(f"[VERIFY:{debug_id}] Liveness OK — final={spoof_details.get('final', '?')}")
-
-    # ── 5. Embedding ───────────────────────────────────────────────────────
-    try:
-        keypoints_abs_np = _get_robust_landmarks(img, bbox, keypoints_abs, debug_id=debug_id)
-        if keypoints_abs_np.shape != (5, 2):
-            raise ValueError("Expected 5x2 landmark coordinates")
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"\n[ERROR KEYPOINTS] Robust landmark extraction failed: {e}")
-        raise HTTPException(400, detail={"code": "KEYPOINT_ERROR", "message": f"Invalid facial keypoints format: {e}"})
-
-    keypoints_rel = keypoints_abs_np - np.array([x1, y1], dtype=np.float32)
+    # Determine if using single or multiple images
+    images_to_process = []
     
-    try:
-        embedding = recognizer.get_embedding(raw_face_crop, keypoints_rel, debug_id=debug_id)
-    except Exception as e:
-        raise HTTPException(500, detail={"code": "EMBEDDING_ERROR", "message": f"Feature extraction failed: {e}"})
+    if request.images and len(request.images) > 0:
+        # Multiple images mode
+        print(f"[VERIFY:{debug_id}] Processing {len(request.images)} images")
+        if len(request.images) < 2:
+            raise HTTPException(400, detail={
+                "code": "INSUFFICIENT_IMAGES",
+                "message": "Please provide at least 2 images for multi-image verification"
+            })
+        images_to_process = request.images[:5]  # Cap at 5 images max
+    elif request.image:
+        # Single image mode (backward compatibility)
+        print(f"[VERIFY:{debug_id}] Processing single image fallback")
+        images_to_process = [request.image]
+    else:
+        raise HTTPException(400, detail={
+            "code": "NO_IMAGE",
+            "message": "Please provide either 'image' (single) or 'images' (multiple)"
+        })
 
-    # ── 6. 1:1 Targeted Search ─────────────────────────────────────────────
-    # Replaced 1:N search with our optimized 1:1 verification
-    employee = await verify_employee_face(request.employee_id, embedding, threshold=match_threshold)
+    # ── 1. Process all images and extract embeddings ──────────────────────
+    embeddings = []
+    for idx, b64_img in enumerate(images_to_process):
+        sub_debug_id = f"{debug_id}_img{idx+1}"
+        try:
+            img = _decode_base64_image(b64_img)
+            
+            if img is None:
+                print(f"[{sub_debug_id}] Decode failed")
+                continue
+            
+            h, w = img.shape[:2]
+            if h < 100 or w < 100:
+                print(f"[{sub_debug_id}] Image too small ({w}x{h})")
+                continue
+            
+            # Quality check
+            quality_ok, quality_msg = _check_image_quality(img, sub_debug_id)
+            if not quality_ok:
+                print(f"[{sub_debug_id}] Quality check failed: {quality_msg}")
+                continue
+            
+            # Extract embedding
+            embedding, success, error_msg = _extract_embedding_single(img, sub_debug_id)
+            if success and embedding is not None:
+                embeddings.append(embedding)
+                print(f"[{sub_debug_id}] ✅ Embedding extracted")
+            else:
+                print(f"[{sub_debug_id}] ❌ Failed: {error_msg}")
+        
+        except Exception as e:
+            print(f"[{sub_debug_id}] Exception: {e}")
+            continue
+    
+    if not embeddings:
+        raise HTTPException(400, detail={
+            "code": "NO_VALID_FACES",
+            "message": f"No valid faces found in {len(images_to_process)} image(s). Please try again."
+        })
+    
+    print(f"[VERIFY:{debug_id}] Successfully extracted {len(embeddings)} embedding(s)")
+    
+    # ── 2. Average embeddings ──────────────────────────────────────────────
+    embeddings_array = np.array(embeddings, dtype=np.float32)
+    final_embedding = np.mean(embeddings_array, axis=0)
+    final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
+    
+    if len(embeddings) > 1:
+        # Compute consistency score (similarity between embeddings)
+        similarities = []
+        for emb in embeddings:
+            sim = float(np.dot(emb, final_embedding))
+            similarities.append(sim)
+        mean_similarity = np.mean(similarities)
+        print(f"[VERIFY:{debug_id}] Multi-image consistency: {mean_similarity:.4f} "
+              f"(from {len(embeddings)} images)")
+    
+    # ── 3. Verification threshold (slightly stricter for single image) ─────
+    match_threshold = settings.MATCH_THRESHOLD
+    if len(embeddings) == 1:
+        match_threshold += 0.02  # Stricter for single image
+        print(f"[VERIFY:{debug_id}] Single image mode: raising threshold to {match_threshold:.2f}")
+    else:
+        print(f"[VERIFY:{debug_id}] Multi-image mode: using standard threshold {match_threshold:.2f}")
+    
+    # ── 4. 1:1 Verification ────────────────────────────────────────────────
+    # Fixed: Successfully retrieves employee_id from your structured VerifyRequest data model
+    employee = await verify_employee_face(request.employee_id, final_embedding, threshold=match_threshold)
     
     if not employee or not employee.get("verified"):
         raise HTTPException(404, detail={
@@ -200,20 +285,21 @@ async def verify(request: VerifyRequest, req: Request):
 
     elapsed = round((time.perf_counter() - t0) * 1000)
     print(f"[VERIFY:{debug_id}] ✅ Verified {employee['employee_id']} ({employee['name']}) "
-          f"dist={employee['distance']:.4f} in {elapsed}ms")
+          f"similarity={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
-    # ── 7. Log ─────────────────────────────────────────────────────────────
+    # ── 5. Log ─────────────────────────────────────────────────────────────
     await log_attendance(employee["employee_id"])
 
     return {
         "status": "success",
         "employee_id": employee["employee_id"],
         "name": employee["name"],
-        "distance": round(employee["distance"], 4),
+        "similarity": round(employee.get("similarity", 0.0), 4),
+        "distance": round(employee.get("distance", 0.0), 4),
         "processing_ms": elapsed,
+        "images_processed": len(embeddings),
     }
 
-    
 
 @router.get("/logs")
 async def get_attendance_logs():
@@ -228,4 +314,3 @@ async def get_employee_logs(employee_id: str):
     if logs is None:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"No logs for {employee_id}"})
     return logs
-

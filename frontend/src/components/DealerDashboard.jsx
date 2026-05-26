@@ -34,13 +34,28 @@ function DealerDashboard({ setUser }) {
 
     try {
       setStatus('⌛ Verifying...');
-      // Send both employee_id and image (matching backend VerifyRequest)
-      const response = await api.post('/verify', {
+      
+      // Check if imageData is array (3 images) or string (single image)
+      const payload = {
         employee_id: verifyId,
-        image: imageData,
-      });
+      };
 
-      setStatus(`✅ Welcome ${response.data.name} (ID: ${response.data.employee_id})`);
+      if (Array.isArray(imageData)) {
+        // Multi-image mode (2 images)
+        payload.images = imageData;
+        console.log(`Sending ${imageData.length} images for verification`);
+      } else {
+        // Single image mode (backward compatibility)
+        payload.image = imageData;
+        console.log('Sending 1 image for verification');
+      }
+
+      const response = await api.post('/verify', payload);
+
+      const imageCount = Array.isArray(imageData) ? imageData.length : 1;
+      setStatus(
+        `✅ Welcome ${response.data.name} (ID: ${response.data.employee_id}) - ${imageCount} image(s) used`
+      );
       setTimeout(() => {
         setMode(null);
         setVerifyId('');

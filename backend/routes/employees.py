@@ -24,16 +24,9 @@ from ..services.attendance import (
 )
 from ..config import settings
 from ..auth import get_current_user, require_role
+from ..utils.alignment import crop_face_with_landmarks_with_origin
 
 router = APIRouter()
-
-# ---------------------------------------------------------------------------
-# Models
-# ---------------------------------------------------------------------------
-
-class VerifyRequest(BaseModel):
-    employee_id: str
-    image: str
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -118,12 +111,32 @@ def _extract_embedding(img: np.ndarray, debug_id: str = "NO_ID", check_liveness:
     # Safe crop bounds to prevent crash if box goes slightly off-screen
     h, w = img.shape[:2]
     face_crop = img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
-    
+    crop_origin = np.array([max(0, x1), max(0, y1)], dtype=np.float32)
+
     if face_crop.size == 0:
         print(f"[ERROR:{debug_id}] Face crop resulted in an empty array.")
         raise HTTPException(400, "Invalid face boundaries calculated.")
 
-    keypoints_rel = kpts_abs - np.array([max(0, x1), max(0, y1)], dtype=np.float32)
+    try:
+        face_crop_candidate, origin_candidate = crop_face_with_landmarks_with_origin(
+            img,
+            {
+                "left_eye": kpts_abs[0],
+                "right_eye": kpts_abs[1],
+                "nose": kpts_abs[2],
+                "mouth_left": kpts_abs[3],
+                "mouth_right": kpts_abs[4],
+            },
+            out_size=224,
+        )
+        if face_crop_candidate is not None and face_crop_candidate.size > 0:
+            face_crop = face_crop_candidate
+            crop_origin = np.array(origin_candidate, dtype=np.float32)
+            print(f"[DEBUG:{debug_id}] Using landmark-guided crop for embedding")
+    except Exception as e:
+        print(f"[DEBUG:{debug_id}] Landmark crop fallback failed: {e}")
+
+    keypoints_rel = kpts_abs - crop_origin
     
     return recognizer.get_embedding(face_crop, keypoints_rel, debug_id=debug_id)
 
@@ -140,11 +153,15 @@ def _decode_image(contents: bytes) -> np.ndarray:
 # POST /register  — register a new employee with a single photo
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# POST /register  — register a new employee with multiple photos
+# ---------------------------------------------------------------------------
+
 @router.post("/register")
 async def register(
     employee_id: str = Form(...),
     name: str = Form(...),
-    file: UploadFile = File(...),
+    files: List[UploadFile] = File(...),  # <-- CHANGED: Now expects a list of 'files'
     user=Depends(get_current_user),
 ):
     employee_id = employee_id.strip()
@@ -156,17 +173,34 @@ async def register(
         raise HTTPException(400, "Please enter full name (first name and last name)")
 
     debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[DEBUG REG:{debug_id}] Registering {employee_id} - {name}")
+    print(f"\n[DEBUG REG:{debug_id}] Registering {employee_id} - {name} with {len(files)} files")
 
     if await employee_exists(employee_id):
         raise HTTPException(400, f"Employee with ID {employee_id} already exists")
 
-    img = _decode_image(await file.read())
-    print(f"[DEBUG REG:{debug_id}] Image decoded. Size: {img.shape}")
+    embeddings_list = []
+    failed = 0
+
+    # Process all uploaded images
+    for idx, file in enumerate(files):
+        try:
+            img = _decode_image(await file.read())
+            sub_debug_id = f"{debug_id}_{idx}"
+            emb = _extract_embedding(img, debug_id=sub_debug_id, check_liveness=True)
+            embeddings_list.append(emb)
+        except HTTPException as e:
+            print(f"[DEBUG REG:{debug_id}] Image {idx+1} failed: {e.detail}")
+            failed += 1
+
+    if not embeddings_list:
+        raise HTTPException(400, "No valid, live faces found in the uploaded image(s). Please try again.")
+
+    # Average the embeddings for a more robust facial profile
+    summed = np.sum(embeddings_list, axis=0)
+    final_embedding = (summed / np.linalg.norm(summed)).tolist()
     
-    embedding = _extract_embedding(img, debug_id, check_liveness=True)
-    
-    existing_employee = await find_employee_by_embedding(embedding)
+    # Check if this face already exists in the system
+    existing_employee = await find_employee_by_embedding(final_embedding)
     if existing_employee:
         ex_id = existing_employee["employee_id"]
         ex_name = existing_employee["name"]
@@ -176,60 +210,14 @@ async def register(
             detail=f"Registration denied. This face is already registered to {ex_name} (ID: {ex_id})."
         )
 
-    await register_employee(employee_id, name, embedding)
+    # Save to database
+    await register_employee(employee_id, name, final_embedding)
 
     print(f"[DEBUG REG:{debug_id}] Registration successful for {employee_id}")
-    return {"message": "Employee registered successfully", "employee_id": employee_id}
-
-
-# ---------------------------------------------------------------------------
-# POST /verify  — Check attendance face
-# ---------------------------------------------------------------------------
-
-@router.post("/verify")
-async def verify(request: VerifyRequest, req: Request):
-    t0 = time.perf_counter()
-    debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[VERIFY:{debug_id}] ── START Verification for {request.employee_id} ──")
-
-    try:
-        b64 = request.image.split(',')[1] if ',' in request.image else request.image
-        image_bytes = base64.b64decode(b64)
-        img = _decode_image(image_bytes)
-    except Exception as e:
-        print(f"[VERIFY:{debug_id}] Base64 decode error: {e}")
-        raise HTTPException(400, detail={"code": "DECODE_ERROR", "message": "Could not decode image"})
-
-    h, w = img.shape[:2]
-    if h < 100 or w < 100:
-        print(f"[VERIFY:{debug_id}] Rejected: Image too small ({w}x{h})")
-        raise HTTPException(400, detail={"code": "IMAGE_TOO_SMALL", "message": "Image too small. Minimum 100x100."})
-
-    # Get embedding securely
-    embedding = _extract_embedding(img, debug_id, check_liveness=True)
-
-    # 1:1 Targeted Search
-    employee = await verify_employee_face(request.employee_id, embedding)
-    
-    if not employee or not employee.get("verified"):
-        print(f"[VERIFY:{debug_id}] Face match failed for ID {request.employee_id}")
-        raise HTTPException(404, detail={
-            "code": "FACE_NOT_RECOGNIZED",
-            "message": "Face does not match the provided Employee ID.",
-        })
-
-    elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ Verified {employee['employee_id']} ({employee['name']}) "
-          f"dist={employee['distance']:.4f} in {elapsed}ms")
-
-    await log_attendance(employee["employee_id"])
-
     return {
-        "status": "success",
-        "employee_id": employee["employee_id"],
-        "name": employee["name"],
-        "distance": round(employee["distance"], 4),
-        "processing_ms": elapsed,
+        "message": "Employee registered successfully", 
+        "employee_id": employee_id,
+        "photos_used": len(embeddings_list)
     }
 
 

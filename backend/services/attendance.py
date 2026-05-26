@@ -167,8 +167,8 @@ async def find_employee_by_embedding(embedding):
     qdrant = QdrantDB()
     hits = qdrant.search_face(embedding, limit=1)
     
-    # Use your system's match threshold or default to 0.6 for cosine distance
-    threshold = getattr(settings, 'MIN_MATCH_SIMILARITY', 0.6)
+    # Use the same configured match threshold as verification.
+    threshold = settings.MATCH_THRESHOLD
     
     if hits and hits[0].score >= threshold:
         emp_id = hits[0].payload.get("employee_id", "Unknown ID")

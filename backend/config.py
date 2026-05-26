@@ -29,9 +29,9 @@ class Settings(BaseSettings):
     DEPTH_MODEL: str = str(BASE_DIR / "models" / "depth_anything_v2_vits.onnx")
 
     # Thresholds
-    # Use a stricter cosine similarity threshold for stable face matching,
-    # but tune this value based on your registration and verification image quality.
-    MATCH_THRESHOLD: float = 0.78
+    # Use a stricter cosine similarity threshold for stable face matching.
+    # Raise this value to reduce false accepts for visually similar faces.
+    MATCH_THRESHOLD: float = 0.85
     LIVENESS_THRESHOLD: float = 0.5
 
     # Debug
