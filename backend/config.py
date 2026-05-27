@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # Models
     MODEL_DIR: str = str(BASE_DIR / "models")
-    YOLO_MODEL: str = str(BASE_DIR / "models" / "yolov12l-face.onnx")
+    YOLO_MODEL: str = str(BASE_DIR / "models" / "yolov12n-face.onnx")
     CVLFACE_MODEL: str = str(BASE_DIR / "models" / "cvlface" / "vit_base_kprpe.pt")
     SILENT_FACE_MODEL: str = str(
         PROJECT_ROOT / "Silent-Face-Anti-Spoofing" / "Anti_Spoof_models" / "2.7_80x80_MiniFASNetV2.pth"

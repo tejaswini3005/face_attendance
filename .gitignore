@@ -3,7 +3,7 @@ cat << 'EOF' > .gitignore
 venv/
 ENV/
 env/
-
+.venv
 # Environment variables
 .env
 

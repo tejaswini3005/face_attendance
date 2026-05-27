@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routes import employees, attendance, auth, users
+from .routes import employees, attendance, auth, users, permissions
 from .config import settings
 import os
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
@@ -77,4 +77,4 @@ async def health():
 app.include_router(employees.router, prefix="/api")
 app.include_router(attendance.router, prefix="/api")
 app.include_router(auth.router,      prefix="/api")
-app.include_router(users.router,     prefix="/api")
+app.include_router(permissions.router, prefix="/api")

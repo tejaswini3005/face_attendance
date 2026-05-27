@@ -15,6 +15,18 @@ function DealerDashboard({ setUser }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
 
+
+  const [permissions, setPermissions] = useState([]);
+
+  useEffect(() => {
+    api
+      .get("/my-permissions")
+      .then((res) => setPermissions(res.data.permissions))
+      .catch(() => setPermissions([]));
+  }, []);
+
+  const can = (perm) => permissions.includes(perm);
+
   // Sync local status with hook error
   useEffect(() => {
     if (error) setStatus(error);
@@ -117,14 +129,48 @@ function DealerDashboard({ setUser }) {
             <h1>Dealer Dashboard</h1>
             <p>Attendance management</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutButton}>Logout</button>
+          <button onClick={handleLogout} className={styles.logoutButton}>
+            Logout
+          </button>
         </div>
         <div className={styles.menuGrid}>
-          <button onClick={() => setMode('verify')} className={styles.menuCard}>✅ Verify Attendance</button>
-          <button onClick={() => setMode('register')} className={styles.menuCard}>➕ Register New</button>
-          <button onClick={() => setMode('manage')} className={styles.menuCard}>📋 Manage Employees</button>
-        </div>
-        <StatusBanner message={status} onDismiss={() => setStatus('')} />
+          <button onClick={() => setMode("verify")} className={styles.menuCard}>
+            ✅ Verify Attendance
+          </button>
+          {can("add_employee") && (
+            <button
+              onClick={() => setMode("register")}
+              className={styles.menuCard}
+            >
+              ➕ Register New
+            </button>
+          )}
+          {(can("delete_employee") || can("update_face_id")) && (
+            <button
+              onClick={() => setMode("manage")}
+              className={styles.menuCard}
+            >
+              📋 Manage Employees
+            </button>
+          )}
+          {can("access_reports") && (
+            <button
+              onClick={() => setMode("reports")}
+              className={styles.menuCard}
+            >
+              📊 Reports
+            </button>
+          )}
+          {can("modify_attendance") && (
+            <button
+              onClick={() => setMode("attendance")}
+              className={styles.menuCard}
+            >
+              ✏️ Modify Attendance
+            </button>
+          )}
+        </div>{" "}
+        <StatusBanner message={status} onDismiss={() => setStatus("")} />
       </div>
     </div>
   );
