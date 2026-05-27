@@ -7,6 +7,11 @@ env/
 # Environment variables
 .env
 
+
+qdrant-windows/
+qdrant-x86_64-unknown-linux-gnu.tar.gz
+qdrant
+
 # Python cache
 __pycache__/
 *.pyc
