@@ -8,7 +8,8 @@ from ..config import settings
 # Route explicitly inside the centralized backend models folder
 # Changed from parents[2] to parents[1] to properly point to the backend directory
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-SILENT_FACE_ROOT = BACKEND_ROOT / "models" / "Silent-Face-Anti-Spoofing"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SILENT_FACE_ROOT = PROJECT_ROOT / "Silent-Face-Anti-Spoofing"
 MODEL_DIR = SILENT_FACE_ROOT / "resources" / "anti_spoof_models"
 
 _sf_path = str(SILENT_FACE_ROOT)
@@ -22,7 +23,7 @@ from src.utility import parse_model_name
 class SilentFaceLiveness:
     def __init__(self):
         # Force strict CPU device execution (-1) for your cloud instance
-        self.device_id = -1
+        self.device_id = 0
         print(f"[DEBUG] SilentFace restricted to CPU mode execution")
 
         self.model = AntiSpoofPredict(self.device_id)

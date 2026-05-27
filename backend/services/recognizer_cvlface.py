@@ -23,14 +23,16 @@ class CVLFaceRecognizer:
         self.device = torch.device("cpu")
         
         # Load local configuration completely isolated from the web
+        original_dir = os.getcwd()
+        os.chdir(local_model_path)
         self.model = AutoModel.from_pretrained(
             local_model_path,
             local_files_only=True,
             trust_remote_code=True
         )
+        os.chdir(original_dir)
         self.model.to(self.device)
         self.model.eval()
-        self.debug = settings.DEBUG
 
     def _align_face(self, face_crop_bgr, keypoints_5_rel):
         """
