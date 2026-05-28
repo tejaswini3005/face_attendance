@@ -10,17 +10,39 @@ import api, { clearAuth, extractError } from '../api';
 import styles from './SuperDashboard.module.css';
 import AttendanceDashboard from './AttendanceDashboard';
 
+/* ─────────────────────────────────────────────
+   Helper: safely stringify an error for display
+───────────────────────────────────────────── */
+function safeErrorMsg(err) {
+  if (!err) return 'Unknown error';
+  if (typeof err === 'string') return err;
+  if (typeof err === 'object') {
+    if (Array.isArray(err)) {
+      return err.map((e) => e?.msg || JSON.stringify(e)).join(', ');
+    }
+    return err.message || err.detail || JSON.stringify(err);
+  }
+  return String(err);
+}
+
+/* ─────────────────────────────────────────────
+   SuperDashboard – main component
+───────────────────────────────────────────── */
 function SuperDashboard({ setUser }) {
-  const { employees, loading, error, setError, fetchEmployees, updateEmployeeName, deleteEmployee } = useEmployees();
-  const [users, setUsers] = useState([]);
-  const [userMsg, setUserMsg] = useState('');
-  const [showAddForm, setShowAddForm] = useState(false);
+  const {
+    employees, loading, error, setError,
+    fetchEmployees, updateEmployeeName, deleteEmployee,
+  } = useEmployees();
+
+  const [users, setUsers]                 = useState([]);
+  const [userMsg, setUserMsg]             = useState('');
+  const [showAddForm, setShowAddForm]     = useState(false);
   const [updateFaceFor, setUpdateFaceFor] = useState(null);
-  const [searchLmsId, setSearchLmsId] = useState('');
-  const [searchResult, setSearchResult] = useState(null);
-  const [newUsername, setNewUsername] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [newRole, setNewRole] = useState('dealer');
+  const [searchLmsId, setSearchLmsId]     = useState('');
+  const [searchResult, setSearchResult]   = useState(null);
+  const [newUsername, setNewUsername]     = useState('');
+  const [newPassword, setNewPassword]     = useState('');
+  const [newRole, setNewRole]             = useState('dealer');
 
   useEffect(() => {
     fetchEmployees();
@@ -42,6 +64,7 @@ function SuperDashboard({ setUser }) {
 
   const handleSearch = async () => {
     if (!searchLmsId.trim()) return;
+    setSearchResult(null);
     try {
       const res = await api.get(`/admin/search/${searchLmsId.trim()}`);
       setSearchResult(res.data);
@@ -67,7 +90,9 @@ function SuperDashboard({ setUser }) {
     try {
       await api.post('/admin/users', fd);
       setUserMsg(`✅ User "${newUsername}" created`);
-      setNewUsername(''); setNewPassword(''); setNewRole('dealer');
+      setNewUsername('');
+      setNewPassword('');
+      setNewRole('dealer');
       fetchUsers();
     } catch (err) {
       setUserMsg(`❌ Create failed: ${extractError(err)}`);
@@ -96,11 +121,17 @@ function SuperDashboard({ setUser }) {
   };
 
   const extraColumns = [
-    { label: 'Registered', render: (emp) => new Date(emp.created_at).toLocaleString() },
+    {
+      label: 'Registered',
+      render: (emp) => new Date(emp.created_at).toLocaleString(),
+    },
     {
       label: 'Actions',
       render: (emp) => (
-        <button onClick={() => setUpdateFaceFor(emp.employee_id)} className={styles.updateFaceBtn}>
+        <button
+          onClick={() => setUpdateFaceFor(emp.employee_id)}
+          className={styles.updateFaceBtn}
+        >
           Update Face
         </button>
       ),
@@ -110,8 +141,13 @@ function SuperDashboard({ setUser }) {
   return (
     <div className={styles.dashboard}>
       <div className={styles.container}>
+
+        {/* ── Header ── */}
         <div className={styles.header}>
-          <div><h1>Super Dashboard</h1><p>Full system administration</p></div>
+          <div>
+            <h1 className={styles.title}>Super Dashboard</h1>
+            <p className={styles.sub}>Full system administration</p>
+          </div>
           <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
         </div>
 
@@ -119,35 +155,48 @@ function SuperDashboard({ setUser }) {
 
         {/* Search Card */}
         <div className={styles.card}>
-          <h3>🔍 Search Employee by LMS ID</h3>
+          <h3 className={styles.cardTitle}>🔍 Search Employee by LMS ID</h3>
           <div className={styles.searchRow}>
-            <input type="text" value={searchLmsId} onChange={(e) => setSearchLmsId(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSearch()} className={styles.input} />
+            <input
+              type="text"
+              value={searchLmsId}
+              onChange={(e) => setSearchLmsId(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              className={styles.input}
+              placeholder="Enter LMS ID…"
+            />
             <button onClick={handleSearch} className={styles.primaryBtn}>Search</button>
           </div>
           {searchResult && (
             <div className={styles.resultBox}>
-              {searchResult.error ? <p>❌ {searchResult.error}</p> : (
-                <table><tbody>
-                  <tr><th>LMS ID</th><td>{searchLmsId}</td></tr>
-                  <tr><th>Name</th><td>{searchResult.name}</td></tr>
-                  <tr><th>Registered</th><td>{searchResult.exists ? '✅ Yes' : '❌ No'}</td></tr>
-                  <tr><th>Attended</th><td>{searchResult.verified ? '✅ Yes' : '❌ No'}</td></tr>
-                  <tr><th>Last Verification</th><td>{searchResult.timestamp || 'Never'}</td></tr>
-                </tbody></table>
+              {searchResult.error ? (
+                <p className={styles.errorText}>❌ {safeErrorMsg(searchResult.error)}</p>
+              ) : (
+                <table className={styles.infoTable}>
+                  <tbody>
+                    <tr><th>LMS ID</th><td>{searchLmsId}</td></tr>
+                    <tr><th>Name</th><td>{searchResult.name}</td></tr>
+                    <tr><th>Registered</th><td>{searchResult.exists ? '✅ Yes' : '❌ No'}</td></tr>
+                    <tr><th>Attended</th><td>{searchResult.verified ? '✅ Yes' : '❌ No'}</td></tr>
+                    <tr><th>Last Verification</th><td>{searchResult.timestamp || 'Never'}</td></tr>
+                  </tbody>
+                </table>
               )}
             </div>
           )}
         </div>
 
-        {/* Employee Records */}
+        {/* ── Employee Records Card ── */}
         <div className={styles.card}>
           <div className={styles.flexBetween}>
-            <h3>📋 Employee Records</h3>
-            <button onClick={() => setShowAddForm(true)} className={styles.addBtn}>➕ Add New Employee</button>
+            <h3 className={styles.cardTitle}>📋 Employee Records</h3>
+            <button onClick={() => setShowAddForm(true)} className={styles.addBtn}>
+              ➕ Add New Employee
+            </button>
           </div>
           <StatusBanner message={userMsg} onDismiss={() => setUserMsg('')} />
           {loading ? (
-            <div><Spinner /> Loading…</div>
+            <div className={styles.loadingRow}><Spinner /> Loading…</div>
           ) : (
             <EmployeeTable
               employees={employees}
@@ -158,41 +207,74 @@ function SuperDashboard({ setUser }) {
           )}
         </div>
 
-        {/* Users Management */}
+        {/* ── System Users Card ── */}
         <div className={styles.card}>
-          <h3>👥 System Users</h3>
+          <h3 className={styles.cardTitle}>👥 System Users</h3>
           <div className={styles.userFormRow}>
-            <input placeholder="Username" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} className={styles.input} />
-            <input type="password" placeholder="Password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={styles.input} />
-            <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className={styles.select}>
+            <input
+              placeholder="Username"
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+              className={styles.input}
+            />
+            <input
+              type="password"
+              placeholder="Password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className={styles.input}
+            />
+            <select
+              value={newRole}
+              onChange={(e) => setNewRole(e.target.value)}
+              className={styles.select}
+            >
               <option value="dealer">Dealer</option>
               <option value="super">Super User</option>
             </select>
             <button onClick={handleCreateUser} className={styles.primaryBtn}>Add User</button>
           </div>
-          {/* User table (simplified) – keep as is, not extracted further */}
           <div className={styles.tableResponsive}>
             <table className={styles.userTable}>
-              <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead>
+              <thead>
+                <tr>
+                  <th>ID</th><th>Username</th><th>Role</th><th>Created</th><th></th>
+                </tr>
+              </thead>
               <tbody>
-                {users.map((u) => (
+                {users.length === 0 ? (
+                  <tr><td colSpan={5} className={styles.emptyRow}>No users found.</td></tr>
+                ) : users.map((u) => (
                   <tr key={u.id}>
-                    <td>{u.id}</td><td>{u.username}</td><td>{u.role === 'super' ? '👑 Super' : '🔹 Dealer'}</td>
+                    <td>{u.id}</td>
+                    <td>{u.username}</td>
+                    <td>{u.role === 'super' ? '👑 Super' : '🔹 Dealer'}</td>
                     <td>{new Date(u.created_at).toLocaleString()}</td>
-                    <td><button onClick={() => handleDeleteUser(u.id, u.username)} className={styles.dangerBtnSm}>Delete</button></td>
+                    <td>
+                      <button
+                        onClick={() => handleDeleteUser(u.id, u.username)}
+                        className={styles.dangerBtnSm}
+                      >
+                        Delete
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </div>
+
       </div>
 
-      {/* Modals */}
+      {/* ── Modals ── */}
       {showAddForm && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalCard}>
-            <RegisterEmployeeForm onRegister={handleRegister} onCancel={() => setShowAddForm(false)} />
+        <div className={styles.modalOverlay} onClick={() => setShowAddForm(false)}>
+          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+            <RegisterEmployeeForm
+              onRegister={handleRegister}
+              onCancel={() => setShowAddForm(false)}
+            />
           </div>
         </div>
       )}
