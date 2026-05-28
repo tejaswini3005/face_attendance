@@ -8,6 +8,7 @@ from .routes import employees, attendance, auth, users
 from .config import settings
 import os
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
 app = FastAPI(
     title="Face Attendance System",
     version="1.0.0",
@@ -18,7 +19,7 @@ app = FastAPI(
 # ── CORS ───────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -73,8 +74,38 @@ async def health():
     return {"status": "ok", "version": app.version}
 
 
-# ── Routers (same order as original) ──────────────────────────────────────
-app.include_router(employees.router, prefix="/api")
-app.include_router(attendance.router, prefix="/api")
-app.include_router(auth.router,      prefix="/api")
-app.include_router(users.router,     prefix="/api")
+# ── Routers ────────────────────────────────────────────────────────────────
+# employees.router defines:  POST /register, GET /employees, GET /employees/{id},
+#                             DELETE /employees/{id}, PUT /employees/{id}/name,
+#                             PUT /employees/{id}/face,
+#                             GET /admin/search/{lms_id}, GET /admin/stats
+# → prefix "/api" gives:     /api/register, /api/employees, /api/admin/search/...
+app.include_router(
+    employees.router,
+    prefix="/api",
+    tags=["Employees"],
+)
+
+# attendance.router defines:  POST /verify, POST /auto-search, GET /logs, GET /logs/{id}
+# → prefix "/api/attendance" gives: /api/attendance/verify, /api/attendance/auto-search
+app.include_router(
+    attendance.router,
+    prefix="/api/attendance",
+    tags=["Attendance"],
+)
+
+# auth.router defines:  POST /login
+# → prefix "/api" gives: /api/login
+app.include_router(
+    auth.router,
+    prefix="/api",
+    tags=["Authentication"],
+)
+
+# users.router defines:  POST /admin/users, GET /admin/users, DELETE /admin/users/{id}
+# → prefix "/api" gives: /api/admin/users
+app.include_router(
+    users.router,
+    prefix="/api",
+    tags=["Users"],
+)
