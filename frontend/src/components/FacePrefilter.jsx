@@ -153,14 +153,20 @@ const FacePrefilter = ({ onCaptureReady }) => {
 
   return (
     <div className={styles.container}>
+      <BrightnessFlash isActive={isBrightening} />
       {camError ? (
         <div className={styles.errorBox}>
           <span>⚠️ {camError}</span>
         </div>
       ) : (
         <div className={styles.videoWrapper}>
-          <BrightnessFlash isActive={isBrightening} />
-          <video ref={videoRef} autoPlay playsInline muted className={styles.video} />
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={styles.video}
+          />
         </div>
       )}
 
