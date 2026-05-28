@@ -9,15 +9,30 @@ vector_db = QdrantDB()
 # Standard target threshold constraint for strict verification matches
 MIN_MATCH_SIMILARITY = settings.MATCH_THRESHOLD if settings.MATCH_THRESHOLD > 0 else 0.78
 
-async def register_employee(employee_id: str, name: str, embedding: np.ndarray):
+async def register_employee(employee_id: str, name: str, embedding: np.ndarray | list):
+    # 1. Safely convert to a standard list regardless of input type
+    embedding_list = embedding.tolist() if hasattr(embedding, 'tolist') else list(embedding)
+
     async with AsyncSessionLocal() as session:
-        await session.execute(
-            text("INSERT INTO employees (employee_id, name) VALUES (:eid, :name)"),
-            {"eid": employee_id, "name": name}
-        )
-        await session.commit()
-    vector_db.upsert(employee_id, embedding.tolist())
-    print(f"[DEBUG] Registered employee {employee_id} with embedding")
+        try:
+            # Insert into Postgres
+            await session.execute(
+                text("INSERT INTO employees (employee_id, name) VALUES (:eid, :name)"),
+                {"eid": employee_id, "name": name}
+            )
+            
+            # 2. Upsert into Qdrant BEFORE committing the SQL session
+            vector_db.upsert(employee_id, embedding_list)
+            
+            # Commit only if both operations succeed
+            await session.commit()
+            print(f"[DEBUG] Registered employee {employee_id} with embedding")
+            
+        except Exception as e:
+            # Roll back the relational DB insert if Qdrant or anything else fails
+            await session.rollback()
+            print(f"[ERROR] Failed to register employee {employee_id}: {e}")
+            raise e
 
 async def verify_employee_face(employee_id: str, current_embedding: np.ndarray, threshold: float = MIN_MATCH_SIMILARITY):
     """
