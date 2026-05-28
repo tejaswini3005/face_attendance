@@ -41,6 +41,7 @@ EOF
 *.pth
 *.ckpt
 backend/models/
+pretrained_model
 
 # Vector DB / embeddings
 storage/
