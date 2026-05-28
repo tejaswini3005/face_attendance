@@ -77,7 +77,7 @@ def _check_image_quality(img, debug_id=""):
         return False, "Image too bright. Please adjust lighting."
 
     sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if sharpness < 20:
+    if sharpness < 10:
         print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
 
