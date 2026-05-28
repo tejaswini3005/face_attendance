@@ -1,6 +1,7 @@
 // src/components/FacePrefilter.jsx
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import styles from './FacePrefilter.module.css';
+import BrightnessFlash from './BrightnessFlash';
 
 const FacePrefilter = ({ onCaptureReady }) => {
   const videoRef = useRef(null);
@@ -110,12 +111,10 @@ const FacePrefilter = ({ onCaptureReady }) => {
       return;
     }
 
-    // Brightness flash effect
     setIsBrightening(true);
     setCaptureEnabled(false);
 
     setTimeout(() => {
-      // Take photo at peak brightness
       const canvas = document.createElement('canvas');
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
@@ -123,7 +122,6 @@ const FacePrefilter = ({ onCaptureReady }) => {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
 
-      // Restore brightness smoothly
       setTimeout(() => {
         setIsBrightening(false);
 
@@ -155,25 +153,20 @@ const FacePrefilter = ({ onCaptureReady }) => {
 
   return (
     <div className={styles.container}>
-      {isBrightening && (
-        <div style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'white',
-          opacity: 0.85,
-          zIndex: 9999,
-          transition: 'opacity 0.3s ease-in-out',
-          pointerEvents: 'none',
-        }} />
-      )}
-
+      <BrightnessFlash isActive={isBrightening} />
       {camError ? (
         <div className={styles.errorBox}>
           <span>⚠️ {camError}</span>
         </div>
       ) : (
         <div className={styles.videoWrapper}>
-          <video ref={videoRef} autoPlay playsInline muted className={styles.video} />
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={styles.video}
+          />
         </div>
       )}
 
