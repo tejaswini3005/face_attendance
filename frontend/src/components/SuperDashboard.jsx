@@ -8,6 +8,7 @@ import Spinner from './common/Spinner';
 import { useEmployees } from '../hooks/useEmployees';
 import api, { clearAuth, extractError } from '../api';
 import styles from './SuperDashboard.module.css';
+import AttendanceDashboard from './AttendanceDashboard';
 
 function SuperDashboard({ setUser }) {
   const { employees, loading, error, setError, fetchEmployees, updateEmployeeName, deleteEmployee } = useEmployees();
@@ -113,6 +114,8 @@ function SuperDashboard({ setUser }) {
           <div><h1>Super Dashboard</h1><p>Full system administration</p></div>
           <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
         </div>
+
+        <AttendanceDashboard />
 
         {/* Search Card */}
         <div className={styles.card}>
