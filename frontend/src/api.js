@@ -2,7 +2,7 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: 'https://face-attendance.ddns.net/api',
+  baseURL: 'http://localhost:8000/api',
 });
 
 export const setAuth = (username, password) => {
