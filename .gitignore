@@ -41,6 +41,7 @@ EOF
 *.pth
 *.ckpt
 backend/models/
+pretrained_model
 
 # Vector DB / embeddings
 storage/
@@ -68,3 +69,5 @@ node_modules/
 frontend/node_modules/
 
 storage.sqlite
+Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing
+Silent-Face-Anti-Spoofing/resources
