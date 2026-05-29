@@ -11,7 +11,7 @@ export function useAttendance() {
     setLoading(true);
     setError("");
     try {
-      const res = await api.get("/logs");
+      const res = await api.get("attendance/logs");
       const data = res.data;
       setLogs(Array.isArray(data) ? data : (data.logs ?? []));
     } catch (err) {
@@ -27,7 +27,7 @@ export function useAttendance() {
     setLoading(true);
     setError("");
     try {
-      const res = await api.get(`/logs/${employeeId.trim()}`);
+      const res = await api.get(`attendance/logs/${employeeId.trim()}`);
       setEmployeeLogs(res.data);
     } catch (err) {
       if (err.response?.status === 404) {

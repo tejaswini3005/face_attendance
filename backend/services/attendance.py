@@ -28,7 +28,7 @@ async def register_employee(employee_id: str, name: str, embedding: np.ndarray |
             )
             
             # 2. Upsert into Qdrant BEFORE committing the SQL session
-            vector_db.upsert(employee_id, embedding_list)
+            vector_db.upsert(employee_id, name, embedding_list)
             
             # Commit only if both operations succeed
             await session.commit()
