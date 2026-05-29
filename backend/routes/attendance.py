@@ -8,12 +8,23 @@ from typing import Optional
 from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks_with_origin
-from ..services.attendance import verify_employee_face, log_attendance
-from ..services.vector_db import vector_db
+from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks, crop_face_with_landmarks_with_origin
+from ..services.attendance import (
+    verify_employee_face,
+    identify_employee_face,
+    log_attendance
+)
 
 router = APIRouter()
 
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
+
+class VerifyRequest(BaseModel):
+    employee_id: Optional[str] = None
+    image: Optional[str] = None       # Single image (backward compatibility)
+    images: Optional[List[str]] = None  # Multiple images (3 recommended)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -75,10 +86,11 @@ def _check_image_quality(img, debug_id=""):
     if brightness > 220:
         print(f"[QUALITY:{debug_id}] Too bright (brightness={brightness:.0f})")
         return False, "Image too bright. Please adjust lighting."
-
-    sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if sharpness < 10:
-        print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
+    
+    # Check blur using Laplacian variance (higher = sharper)
+    laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+    if laplacian_var < 40:  # Threshold for blur detection
+        print(f"[QUALITY:{debug_id}] Rejected: Image too blurry (sharpness={laplacian_var:.1f})")
         return False, "Image too blurry. Please hold still and try again."
 
     print(f"[QUALITY:{debug_id}] OK (brightness={brightness:.0f}, sharpness={sharpness:.1f})")
@@ -163,31 +175,89 @@ async def verify(
             "code": "IMAGE_TOO_SMALL",
             "message": f"Image too small ({w}x{h}). Minimum 100x100 required."
         })
+    
+    print(f"[VERIFY:{debug_id}] Successfully extracted {len(embeddings)} embedding(s)")
+    
+    # ── 2. Average embeddings ──────────────────────────────────────────────
+    embeddings_array = np.array(embeddings, dtype=np.float32)
+    final_embedding = np.mean(embeddings_array, axis=0)
+    final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
+    
+    if len(embeddings) > 1:
+        # Compute consistency score (similarity between embeddings)
+        similarities = []
+        for emb in embeddings:
+            sim = float(np.dot(emb, final_embedding))
+            similarities.append(sim)
+        mean_similarity = np.mean(similarities)
+        print(f"[VERIFY:{debug_id}] Multi-image consistency: {mean_similarity:.4f} "
+              f"(from {len(embeddings)} images)")
+    
+    # ── 3. Verification threshold (slightly stricter for single image) ─────
+    match_threshold = settings.MATCH_THRESHOLD
+    if len(embeddings) == 1:
+        match_threshold += 0.02  # Stricter for single image
+        print(f"[VERIFY:{debug_id}] Single image mode: raising threshold to {match_threshold:.2f}")
+    else:
+        print(f"[VERIFY:{debug_id}] Multi-image mode: using standard threshold {match_threshold:.2f}")
+    
+    # ── 4. 1:1 or 1:N Verification ─────────────────────────────────────────
 
-    # 3. Quality check
-    quality_ok, quality_msg = _check_image_quality(img, debug_id)
-    if not quality_ok:
-        raise HTTPException(400, detail={"code": "QUALITY_FAILED", "message": quality_msg})
+    if request.employee_id:
 
-    # 4. Extract embedding
-    embedding, success, error_msg = _extract_embedding_single(img, debug_id)
-    if not success or embedding is None:
-        raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
+        # 1:1 Verification
+        print(
+            f"[VERIFY:{debug_id}] "
+            f"1:1 Verification for ID "
+            f"{request.employee_id}"
+        )
 
-    # 5. Normalize + apply stricter threshold for single image
-    embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
-    match_threshold = settings.MATCH_THRESHOLD + 0.02
-    print(f"[VERIFY:{debug_id}] Using threshold={match_threshold:.2f}")
+        employee = await verify_employee_face(
+            request.employee_id,
+            final_embedding,
+            threshold=match_threshold
+        )
 
-    # 6. 1:1 Verification against stored embedding for this employee
-    employee = await verify_employee_face(employee_id, embedding, threshold=match_threshold)
+    else:
+
+        # 1:N Identification
+        print(
+            f"[VERIFY:{debug_id}] "
+            f"1:N Search across all employees"
+        )
+
+        employee = await identify_employee_face(
+            final_embedding,
+            threshold=match_threshold
+        )
+
     if not employee or not employee.get("verified"):
-        raise HTTPException(404, detail={
-            "code": "FACE_NOT_RECOGNIZED",
-            "message": "Face does not match the provided LMS ID."
-        })
 
-    # 7. Log attendance
+        raise HTTPException(
+            404,
+            detail={
+                "code": "FACE_NOT_RECOGNIZED",
+                "message":
+                    "Face does not match any registered "
+                    "employee or falls below similarity threshold.",
+            }
+        )
+
+    elapsed = round(
+        (time.perf_counter() - t0) * 1000
+    )
+
+    print(
+        f"[VERIFY:{debug_id}] ✅ Verified "
+        f"{employee['employee_id']} "
+        f"({employee['name']}) "
+        f"similarity={employee.get('similarity', 0.0):.4f} "
+        f"in {elapsed}ms"
+    )
+
+
+
+    # ── 5. Log ─────────────────────────────────────────────────────────────
     await log_attendance(employee["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
