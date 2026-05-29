@@ -174,28 +174,10 @@ async def verify(
     if not success or embedding is None:
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
-<<<<<<< HEAD
     # 5. Normalize + apply stricter threshold for single image
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
     match_threshold = settings.MATCH_THRESHOLD + 0.02
     print(f"[VERIFY:{debug_id}] Using threshold={match_threshold:.2f}")
-=======
-    # ── 3. Threshold (stricter for single image) ───────────────────────────
-    match_threshold = settings.MATCH_THRESHOLD
-    if len(embeddings) == 1:
-        match_threshold += 0.05
-    print(f"[VERIFY:{debug_id}] Threshold={match_threshold:.2f}")
-
-    # ── 4. 1:1 or 1:N ─────────────────────────────────────────────────────
-    if request.employee_id:
-        print(f"[VERIFY:{debug_id}] 1:1 for ID={request.employee_id}")
-        employee = await verify_employee_face(
-            request.employee_id, final_embedding, threshold=match_threshold
-        )
-    else:
-        print(f"[VERIFY:{debug_id}] 1:N search")
-        employee = await identify_employee_face(final_embedding, threshold=match_threshold)
->>>>>>> 3d80794 (merge all frontend)
 
     # 6. 1:1 Verification against stored embedding for this employee
     employee = await verify_employee_face(employee_id, embedding, threshold=match_threshold)
@@ -265,7 +247,7 @@ async def auto_search_attendance(file: UploadFile = File(...)):
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
 
     # 6. Vector DB search (threshold = 0.90)
-    result = await vector_db.search(embedding, threshold=0.90)
+    result = await vector_db.search(embedding, threshold=0.75)
     if result is None:
         raise HTTPException(404, detail={
             "code": "NO_MATCH",

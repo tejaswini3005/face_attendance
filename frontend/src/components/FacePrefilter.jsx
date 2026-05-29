@@ -65,7 +65,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
               videoReadyRef.current = true;
               setCameraActive(true);
               setCaptureEnabled(true);
-              setStatus('Camera ready – Capture Image 1/2 (face straight)');
+              setStatus('Camera ready – click "Capture"');
             } else {
               setCamError('Could not obtain video frame size.');
               setStatus('Camera error');
@@ -76,7 +76,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
         videoReadyRef.current = true;
         setCameraActive(true);
         setCaptureEnabled(true);
-        setStatus('Camera ready – Capture Image 1/2 (face straight)');
+        setStatus('Camera ready – click "Capture"');
       }, { once: true });
 
       video.addEventListener('error', (e) => {
@@ -99,8 +99,6 @@ const FacePrefilter = ({ onCaptureReady }) => {
     stopVideoTracks();
     resetVideoElement();
     videoReadyRef.current = false;
-    setCaptureCount(0);
-    setCapturedImages([]);
     setStatus('Camera stopped');
   };
 
@@ -111,7 +109,6 @@ const FacePrefilter = ({ onCaptureReady }) => {
       return;
     }
 
-    // Brightness flash effect
     setIsBrightening(true);
     setCaptureEnabled(false);
 
@@ -121,18 +118,8 @@ const FacePrefilter = ({ onCaptureReady }) => {
       canvas.height = video.videoHeight;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      const pixel = ctx.getImageData(10, 10, 1, 1).data;
-      console.log('Pixel at (10,10):', pixel);
-
-      if (pixel[0] === 0 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 0) {
-        console.warn("⚠️ WARNING: Canvas read returned [0,0,0,0]. Your browser's Privacy Shields or Canvas Anti-Fingerprinting is blocking image capture!");
-      }
-
       const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      console.log('Data URL length:', dataUrl.length);
 
-      // Restore brightness smoothly
       setTimeout(() => {
         setIsBrightening(false);
 
@@ -147,16 +134,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
         } else if (newCount === 2) {
           setStatus('✅ All 2 images captured! Processing...');
           setCaptureEnabled(false);
-          setTimeout(async () => {
-            try {
-              console.log('=== CALLING onCaptureReady ===');
-              await onCaptureReady(newCaptures);
-              console.log('=== onCaptureReady SUCCESS ===');
-            } catch (err) {
-              console.error('=== onCaptureReady FAILED ===');
-              console.error(err);
-            }
-          }, 500);
+          setTimeout(() => onCaptureReady(newCaptures), 500);
         }
       }, 400);
     }, 300);

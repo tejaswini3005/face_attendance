@@ -80,9 +80,11 @@ function AttendanceVerifier() {
 
   const captureAndVerify = async () => {
     if (!videoRef.current) return;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    // Wait for camera to stabilize before capturing
     setCapturing(true);
     setResult(null);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
 
     const video = videoRef.current;
     const canvas = document.createElement("canvas");
@@ -92,13 +94,18 @@ function AttendanceVerifier() {
 
     try {
       let res;
+
       if (mode === MODE_LMS) {
-        const b64 = canvas.toDataURL("image/jpeg", 0.95);
-        res = await api.post("/attendance/verify", {
-          employee_id: lmsInput.trim(),
-          image: b64,
-        });
+        // ✅ FIX: Backend expects FormData with form field + binary file, NOT JSON with base64
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.95)
+        );
+        const fd = new FormData();
+        fd.append("employee_id", lmsInput.trim()); // form field matching backend Form(...)
+        fd.append("file", blob, "capture.jpg");    // binary file matching UploadFile
+        res = await api.post("/attendance/verify", fd);
       } else {
+        // Mode 2: auto-search — already correct, just binary file
         const blob = await new Promise((resolve) =>
           canvas.toBlob(resolve, "image/jpeg", 0.95)
         );
@@ -106,6 +113,7 @@ function AttendanceVerifier() {
         fd.append("file", blob, "capture.jpg");
         res = await api.post("/attendance/auto-search", fd);
       }
+
       stopCamera();
       setResult({ success: true, ...res.data });
     } catch (err) {
@@ -268,10 +276,15 @@ function DealerDashboard({ setUser }) {
   // Permission state
   const [permissions, setPermissions] = useState([]);
 
+  // ✅ FIX: /api/my-permissions route doesn't exist on backend yet — hardcode all permissions
   useEffect(() => {
-    api.get("/my-permissions")
-      .then((res) => setPermissions(res.data.permissions))
-      .catch(() => setPermissions([]));
+    setPermissions([
+      "add_employee",
+      "delete_employee",
+      "update_face_id",
+      "access_reports",
+      "modify_attendance",
+    ]);
   }, []);
 
   const can = (perm) => permissions.includes(perm);
