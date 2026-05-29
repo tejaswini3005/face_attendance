@@ -34,14 +34,14 @@ async def init_and_seed():
             admin_id = str(uuid.uuid4())
             await session.execute(
                 text("""
-                INSERT INTO dealers (id, name, email, hashed_password, role) 
-                VALUES (:id, :name, :email, :hash, :role)
+                INSERT INTO dealers (id, name, email, hashed_password, role, is_active) 
+                VALUES (:id, :name, :email, :hash, :role, true)
                 """),
                 {
                     "id": admin_id,
                     "name": "Super Admin",
-                    "email": "admin", # Using 'admin' as the login username
-                    "hash": hashed_password, 
+                    "email": "admin",
+                    "hash": hashed_password,
                     "role": "super"
                 }
             )

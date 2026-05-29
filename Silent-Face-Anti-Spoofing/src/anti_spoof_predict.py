@@ -62,9 +62,8 @@ class Detection:
         return bbox
 
 
-class AntiSpoofPredict(Detection):
+class AntiSpoofPredict:
     def __init__(self, device_id):
-        super(AntiSpoofPredict, self).__init__()
         self.device = torch.device("cuda:{}".format(device_id)
                                    if torch.cuda.is_available() else "cpu")
 
