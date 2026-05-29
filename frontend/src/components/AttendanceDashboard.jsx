@@ -1,0 +1,368 @@
+import React, { useState, useEffect, useMemo } from "react";
+import StatusBanner from "./common/StatusBanner";
+import Spinner from "./common/Spinner";
+import { useAttendance } from "../hooks/useAttendance";
+import styles from "./AttendanceDashboard.module.css";
+
+function fmtTimestamp(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  return isNaN(d)
+    ? ts
+    : d.toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
+}
+
+function fmtMonth(ym) {
+  if (!ym) return ym;
+  const [y, m] = ym.split("-");
+  return new Date(y, m - 1).toLocaleString("en-IN", {
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function StatusBadge({ status }) {
+  const cls =
+    status === "present"
+      ? styles.badgePresent
+      : status === "late"
+        ? styles.badgeLate
+        : styles.badgeOther;
+
+  return <span className={cls}>{status ?? "—"}</span>;
+}
+
+function StatCard({ value, label, accent }) {
+  return (
+    <div
+      className={`${styles.statCard} ${accent ? styles.statCardAccent : ""}`}
+    >
+      <span className={styles.statValue}>{value}</span>
+      <span className={styles.statLabel}>{label}</span>
+    </div>
+  );
+}
+
+function LogRow({ log }) {
+  return (
+    <tr className={styles.tr}>
+      <td className={styles.tdMono}>{log.employee_id}</td>
+      <td>{fmtTimestamp(log.timestamp)}</td>
+      <td>
+        <StatusBadge status={log.status} />
+      </td>
+    </tr>
+  );
+}
+
+function LogTable({ logs }) {
+  return (
+    <div className={styles.tableResponsive}>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th>Employee ID</th>
+            <th>Timestamp</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {logs.map((log) => (
+            <LogRow key={`${log.employee_id}-${log.timestamp}`} log={log} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MonthlyView({ groupedLogs }) {
+  const months = Object.keys(groupedLogs).sort().reverse();
+  const [openMonth, setOpenMonth] = useState(months[0] ?? null);
+
+  if (!months.length) return <p className={styles.empty}>No records found.</p>;
+
+  return (
+    <div className={styles.monthlyWrapper}>
+      {months.map((month) => {
+        const isOpen = openMonth === month;
+        const rows = groupedLogs[month];
+        const presentCount = rows.filter((r) => r.status === "present").length;
+
+        return (
+          <div
+            key={month}
+            className={`${styles.monthBlock} ${isOpen ? styles.monthBlockOpen : ""}`}
+          >
+            <button
+              className={styles.monthHeader}
+              onClick={() => setOpenMonth(isOpen ? null : month)}
+            >
+              <span className={styles.monthTitle}>{fmtMonth(month)}</span>
+              <div className={styles.monthMeta}>
+                <span className={styles.monthPill}>{presentCount} present</span>
+                <span className={styles.monthCount}>{rows.length} records</span>
+                <span className={styles.chevron}>{isOpen ? "▲" : "▼"}</span>
+              </div>
+            </button>
+
+            {isOpen && <LogTable logs={rows} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function EmptyState({ message }) {
+  return (
+    <div className={styles.emptyState}>
+      <div className={styles.emptyIcon}>◫</div>
+      <p>{message}</p>
+    </div>
+  );
+}
+
+export default function AttendanceDashboard() {
+  const {
+    logs,
+    employeeLogs,
+    loading,
+    error,
+    setError,
+    fetchLogs,
+    fetchEmployeeLogs,
+    filterByDate,
+    groupByMonth,
+    getSummary,
+  } = useAttendance();
+
+  const [view, setView] = useState("all");
+  const [dateFilter, setDateFilter] = useState("");
+  const [empIdInput, setEmpIdInput] = useState("");
+  const [showMonthly, setShowMonthly] = useState(false);
+
+  useEffect(() => {
+    fetchLogs();
+  }, [fetchLogs]);
+
+  const filteredLogs = useMemo(
+    () => (dateFilter ? filterByDate(dateFilter) : logs),
+    [dateFilter, logs, filterByDate],
+  );
+
+  const allSummary = useMemo(
+    () => getSummary(filteredLogs),
+    [filteredLogs, getSummary],
+  );
+
+  const monthlyAll = useMemo(
+    () => groupByMonth(filteredLogs),
+    [filteredLogs, groupByMonth],
+  );
+
+  const empSummary = useMemo(
+    () => getSummary(employeeLogs),
+    [employeeLogs, getSummary],
+  );
+
+  const monthlyEmp = useMemo(
+    () => groupByMonth(employeeLogs),
+    [employeeLogs, groupByMonth],
+  );
+
+  const attendanceRate = allSummary.total
+    ? Math.round((allSummary.present / allSummary.total) * 100)
+    : 0;
+
+  const empAttendanceRate = empSummary.total
+    ? Math.round((empSummary.present / empSummary.total) * 100)
+    : 0;
+
+  const handleEmployeeSearch = () => {
+    if (!empIdInput.trim()) return;
+    fetchEmployeeLogs(empIdInput.trim());
+    setShowMonthly(false);
+  };
+
+  const handleRefresh = () => {
+    fetchLogs();
+    setDateFilter("");
+  };
+
+  const handleViewSwitch = (v) => {
+    setView(v);
+    setShowMonthly(false);
+  };
+
+  return (
+    <section className={styles.wrapper}>
+      <div className={styles.sectionHeader}>
+        <div className={styles.sectionTitleGroup}>
+          <span className={styles.sectionIcon}>◈</span>
+          <div>
+            <h2 className={styles.sectionTitle}>Attendance Management</h2>
+            <p className={styles.sectionSub}>
+              Search, filter & review attendance records
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={handleRefresh}
+          className={styles.refreshBtn}
+          title="Refresh logs"
+        >
+          <span className={loading ? styles.spinIcon : ""}>↻</span> Refresh
+        </button>
+      </div>
+
+      <div className={styles.tabBar}>
+        <button
+          className={view === "all" ? styles.tabActive : styles.tab}
+          onClick={() => handleViewSwitch("all")}
+        >
+          All Logs
+        </button>
+        <button
+          className={view === "employee" ? styles.tabActive : styles.tab}
+          onClick={() => handleViewSwitch("employee")}
+        >
+          Employee Lookup
+        </button>
+      </div>
+
+      <StatusBanner message={error} onDismiss={() => setError("")} />
+
+      {view === "all" && (
+        <>
+          <div className={styles.controlsRow}>
+            <div className={styles.controlGroup}>
+              <label className={styles.label}>Filter by Date</label>
+              <input
+                type="date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className={styles.input}
+              />
+            </div>
+            <div className={styles.controlActions}>
+              {dateFilter && (
+                <button
+                  onClick={() => setDateFilter("")}
+                  className={styles.clearBtn}
+                >
+                  ✕ Clear
+                </button>
+              )}
+              <button
+                onClick={() => setShowMonthly((v) => !v)}
+                className={
+                  showMonthly ? styles.toggleBtnActive : styles.toggleBtn
+                }
+              >
+                {showMonthly ? "List View" : "Monthly View"}
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.statsRow}>
+            <StatCard value={allSummary.total} label="Total Records" />
+            <StatCard value={allSummary.present} label="Present" accent />
+            <StatCard value={allSummary.uniqueDates} label="Unique Dates" />
+            <StatCard value={`${attendanceRate}%`} label="Attendance Rate" />
+          </div>
+
+          {loading ? (
+            <div className={styles.loadingRow}>
+              <Spinner /> Loading records…
+            </div>
+          ) : showMonthly ? (
+            <MonthlyView groupedLogs={monthlyAll} />
+          ) : filteredLogs.length === 0 ? (
+            <EmptyState message="No records found." />
+          ) : (
+            <LogTable logs={filteredLogs} />
+          )}
+        </>
+      )}
+
+      {view === "employee" && (
+        <>
+          <div className={styles.lookupBar}>
+            <div className={styles.lookupInputWrap}>
+              <label className={styles.label}>Employee ID</label>
+              <div className={styles.searchRow}>
+                <input
+                  type="text"
+                  maxLength="6"
+                  placeholder="e.g. 123456"
+                  value={empIdInput}
+                  onChange={(e) =>
+                    setEmpIdInput(e.target.value.replace(/\D/g, ""))
+                  }
+                  className={`${styles.input} ${styles.monoInput}`}
+                  onKeyDown={(e) => e.key === "Enter" && handleEmployeeSearch()}
+                  disabled={loading}
+                />
+                <button
+                  onClick={handleEmployeeSearch}
+                  className={styles.searchBtn}
+                  disabled={empIdInput.length !== 6 || loading}
+                >
+                  Search
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className={styles.loadingRow}>
+              <Spinner /> Searching…
+            </div>
+          ) : employeeLogs.length > 0 ? (
+            <>
+              <div className={styles.statsRow}>
+                <StatCard value={empSummary.total} label="Total Records" />
+                <StatCard value={empSummary.present} label="Present" accent />
+                <StatCard
+                  value={empSummary.uniqueDates}
+                  label="Days Attended"
+                />
+                <StatCard
+                  value={`${empAttendanceRate}%`}
+                  label="Attendance Rate"
+                />
+              </div>
+
+              <div className={styles.controlActions}>
+                <button
+                  onClick={() => setShowMonthly((v) => !v)}
+                  className={
+                    showMonthly ? styles.toggleBtnActive : styles.toggleBtn
+                  }
+                >
+                  {showMonthly ? "List View" : "Monthly View"}
+                </button>
+              </div>
+
+              {showMonthly ? (
+                <MonthlyView groupedLogs={monthlyEmp} />
+              ) : (
+                <LogTable logs={employeeLogs} />
+              )}
+            </>
+          ) : (
+            <EmptyState message="Search an employee to view records." />
+          )}
+        </>
+      )}
+    </section>
+  );
+}

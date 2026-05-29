@@ -7,7 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from .routes import employees, attendance, auth, users, permissions
 from .config import settings
 import os
+
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
 app = FastAPI(
     title="Face Attendance System",
     version="1.0.0",
@@ -18,12 +20,14 @@ app = FastAPI(
 # ── CORS ───────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 # ── Request / response logger ──────────────────────────────────────────────
 @app.middleware("http")
@@ -41,7 +45,6 @@ async def log_requests(request: Request, call_next):
     elapsed = round((time.perf_counter() - t0) * 1000)
     print(f"⬅️  {response.status_code} ({elapsed}ms)")
     return response
-
 
 # ── Global exception handlers ──────────────────────────────────────────────
 @app.exception_handler(404)
@@ -66,15 +69,14 @@ async def server_error_handler(request: Request, exc):
         content={"code": "INTERNAL_ERROR", "message": "An unexpected server error occurred."},
     )
 
-
 # ── Health check ───────────────────────────────────────────────────────────
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": app.version}
 
-
-# ── Routers (same order as original) ──────────────────────────────────────
-app.include_router(employees.router, prefix="/api")
-app.include_router(attendance.router, prefix="/api")
-app.include_router(auth.router,      prefix="/api")
-app.include_router(permissions.router, prefix="/api")
+# ── Routers ────────────────────────────────────────────────────────────────
+app.include_router(employees.router, prefix="/api", tags=["Employees"])
+app.include_router(attendance.router, prefix="/api/attendance", tags=["Attendance"])
+app.include_router(auth.router, prefix="/api", tags=["Authentication"])
+app.include_router(users.router, prefix="/api", tags=["Users"])
+app.include_router(permissions.router, prefix="/api", tags=["Permissions"])

@@ -9,6 +9,19 @@ import Spinner from "./common/Spinner";
 import { useEmployees } from "../hooks/useEmployees";
 import api, { clearAuth, extractError } from "../api";
 import styles from "./SuperDashboard.module.css";
+import AttendanceDashboard from "./AttendanceDashboard";
+
+function safeErrorMsg(err) {
+  if (!err) return "Unknown error";
+  if (typeof err === "string") return err;
+  if (typeof err === "object") {
+    if (Array.isArray(err)) {
+      return err.map((e) => e?.msg || JSON.stringify(e)).join(", ");
+    }
+    return err.message || err.detail || JSON.stringify(err);
+  }
+  return String(err);
+}
 
 function SuperDashboard({ setUser }) {
   const {
@@ -20,6 +33,7 @@ function SuperDashboard({ setUser }) {
     updateEmployeeName,
     deleteEmployee,
   } = useEmployees();
+
   const [users, setUsers] = useState([]);
   const [userMsg, setUserMsg] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -50,6 +64,7 @@ function SuperDashboard({ setUser }) {
 
   const handleSearch = async () => {
     if (!searchLmsId.trim()) return;
+    setSearchResult(null);
     try {
       const res = await api.get(`/admin/search/${searchLmsId.trim()}`);
       setSearchResult(res.data);
@@ -126,19 +141,22 @@ function SuperDashboard({ setUser }) {
   return (
     <div className={styles.dashboard}>
       <div className={styles.container}>
+        {/* Header */}
         <div className={styles.header}>
           <div>
-            <h1>Super Dashboard</h1>
-            <p>Full system administration</p>
+            <h1 className={styles.title}>Super Dashboard</h1>
+            <p className={styles.sub}>Full system administration</p>
           </div>
           <button onClick={handleLogout} className={styles.logoutBtn}>
             Logout
           </button>
         </div>
 
+        <AttendanceDashboard />
+
         {/* Search Card */}
         <div className={styles.card}>
-          <h3>🔍 Search Employee by LMS ID</h3>
+          <h3 className={styles.cardTitle}>🔍 Search Employee by LMS ID</h3>
           <div className={styles.searchRow}>
             <input
               type="text"
@@ -146,6 +164,7 @@ function SuperDashboard({ setUser }) {
               onChange={(e) => setSearchLmsId(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               className={styles.input}
+              placeholder="Enter LMS ID…"
             />
             <button onClick={handleSearch} className={styles.primaryBtn}>
               Search
@@ -154,9 +173,11 @@ function SuperDashboard({ setUser }) {
           {searchResult && (
             <div className={styles.resultBox}>
               {searchResult.error ? (
-                <p>❌ {searchResult.error}</p>
+                <p className={styles.errorText}>
+                  ❌ {safeErrorMsg(searchResult.error)}
+                </p>
               ) : (
-                <table>
+                <table className={styles.infoTable}>
                   <tbody>
                     <tr>
                       <th>LMS ID</th>
@@ -188,7 +209,7 @@ function SuperDashboard({ setUser }) {
         {/* Employee Records */}
         <div className={styles.card}>
           <div className={styles.flexBetween}>
-            <h3>📋 Employee Records</h3>
+            <h3 className={styles.cardTitle}>📋 Employee Records</h3>
             <button
               onClick={() => setShowAddForm(true)}
               className={styles.addBtn}
@@ -198,7 +219,7 @@ function SuperDashboard({ setUser }) {
           </div>
           <StatusBanner message={userMsg} onDismiss={() => setUserMsg("")} />
           {loading ? (
-            <div>
+            <div className={styles.loadingRow}>
               <Spinner /> Loading…
             </div>
           ) : (
@@ -211,9 +232,9 @@ function SuperDashboard({ setUser }) {
           )}
         </div>
 
-        {/* Users Management */}
+        {/* System Users */}
         <div className={styles.card}>
-          <h3>👥 System Users</h3>
+          <h3 className={styles.cardTitle}>👥 System Users</h3>
           <div className={styles.userFormRow}>
             <input
               placeholder="Username"
@@ -240,7 +261,6 @@ function SuperDashboard({ setUser }) {
               Add User
             </button>
           </div>
-          {/* User table (simplified) – keep as is, not extracted further */}
           <div className={styles.tableResponsive}>
             <table className={styles.userTable}>
               <thead>
@@ -253,22 +273,30 @@ function SuperDashboard({ setUser }) {
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>{u.id}</td>
-                    <td>{u.username}</td>
-                    <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                    <td>{new Date(u.created_at).toLocaleString()}</td>
-                    <td>
-                      <button
-                        onClick={() => handleDeleteUser(u.id, u.username)}
-                        className={styles.dangerBtnSm}
-                      >
-                        Delete
-                      </button>
+                {users.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className={styles.emptyRow}>
+                      No users found.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  users.map((u) => (
+                    <tr key={u.id}>
+                      <td>{u.id}</td>
+                      <td>{u.username}</td>
+                      <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
+                      <td>{new Date(u.created_at).toLocaleString()}</td>
+                      <td>
+                        <button
+                          onClick={() => handleDeleteUser(u.id, u.username)}
+                          className={styles.dangerBtnSm}
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -276,7 +304,7 @@ function SuperDashboard({ setUser }) {
 
         {/* Permission Management */}
         <div className={styles.card}>
-          <h3>🔐 Permission Management</h3>
+          <h3 className={styles.cardTitle}>🔐 Permission Management</h3>
           <p
             style={{ color: "#6b7280", fontSize: "14px", marginBottom: "16px" }}
           >
@@ -286,12 +314,16 @@ function SuperDashboard({ setUser }) {
         </div>
       </div>
 
-
-
       {/* Modals */}
       {showAddForm && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalCard}>
+        <div
+          className={styles.modalOverlay}
+          onClick={() => setShowAddForm(false)}
+        >
+          <div
+            className={styles.modalCard}
+            onClick={(e) => e.stopPropagation()}
+          >
             <RegisterEmployeeForm
               onRegister={handleRegister}
               onCancel={() => setShowAddForm(false)}
