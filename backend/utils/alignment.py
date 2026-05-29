@@ -99,3 +99,28 @@ def crop_face_with_landmarks(image_bgr, landmarks, out_size=224):
         return None
 
     return cv2.resize(face, (out_size, out_size))
+
+
+def crop_face_with_landmarks_with_origin(image_bgr, landmarks, out_size=224):
+    """
+    Crop face region from *image_bgr* guided by landmarks and return the crop
+    together with its top-left origin in the original image coordinates.
+    """
+    h, w = image_bgr.shape[:2]
+
+    xs = np.array([v[0] for v in landmarks.values()])
+    ys = np.array([v[1] for v in landmarks.values()])
+
+    face_w = xs.max() - xs.min()
+    face_h = ys.max() - ys.min()
+
+    x1 = max(int(xs.min() - 0.4 * face_w), 0)
+    y1 = max(int(ys.min() - 0.6 * face_h), 0)
+    x2 = min(int(xs.max() + 0.4 * face_w), w - 1)
+    y2 = min(int(ys.max() + 1.0 * face_h), h - 1)
+
+    face = image_bgr[y1:y2, x1:x2]
+    if face.size == 0:
+        return None, (x1, y1)
+
+    return cv2.resize(face, (out_size, out_size)), (x1, y1)

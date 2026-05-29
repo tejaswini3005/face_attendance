@@ -13,7 +13,7 @@ export function RegisterEmployeeForm({ onRegister, onCancel, initialName = '' })
 
   const isFormValid = /^\d{6}$/.test(lmsId) && name.trim().length >= 3 && name.trim().includes(' ');
 
-  const handleCapture = async (imageData) => {
+  const handleCapture = async (imagesArray) => {
     if (!isFormValid) {
       setStatus('❌ Please fill valid LMS ID and full name before capturing.');
       return;
@@ -21,12 +21,24 @@ export function RegisterEmployeeForm({ onRegister, onCancel, initialName = '' })
     setLoading(true);
     setStatus('');
     try {
-      const blob = await (await fetch(imageData)).blob();
       const formData = new FormData();
       formData.append('employee_id', lmsId);
       formData.append('name', name.trim());
-      formData.append('file', blob, 'face.jpg');
+
+      // Handle both standard single-image fallback and multi-image arrays safely
+      const imagesToProcess = Array.isArray(imagesArray) ? imagesArray : [imagesArray];
+
+      // Convert all base64 data URLs to binary blobs and append them
+      for (let i = 0; i < imagesToProcess.length; i++) {
+        const res = await fetch(imagesToProcess[i]);
+        const blob = await res.blob();
+        // Append into 'files' field for multi-upload support
+        formData.append('files', blob, `face_${i + 1}.jpg`);
+      }
+
+      console.log(`Submitting registration with ${imagesToProcess.length} images.`);
       await onRegister(formData);
+      
       setStatus('✅ Registration successful');
       setTimeout(() => onCancel(), 1500);
     } catch (err) {
@@ -57,6 +69,7 @@ export function RegisterEmployeeForm({ onRegister, onCancel, initialName = '' })
         />
       </div>
       <div className={styles.cameraArea}>
+        {/* FacePrefilter now handles exactly 2 snaps before calling handleCapture */}
         <FacePrefilter onCaptureReady={handleCapture} />
       </div>
       {loading && <div className={styles.loading}><Spinner /> Registering…</div>}

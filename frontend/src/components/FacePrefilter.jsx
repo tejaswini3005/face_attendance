@@ -12,6 +12,8 @@ const FacePrefilter = ({ onCaptureReady }) => {
   const [camError, setCamError] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [captureEnabled, setCaptureEnabled] = useState(false);
+  const [captureCount, setCaptureCount] = useState(0);  // Track 2-image captures
+  const [capturedImages, setCapturedImages] = useState([]);  // Store 2 images
 
   const stopVideoTracks = () => {
     if (streamRef.current) {
@@ -64,7 +66,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
               videoReadyRef.current = true;
               setCameraActive(true);
               setCaptureEnabled(true);
-              setStatus('Camera ready – click "Capture"');
+              setStatus('Camera ready – Capture Image 1/2 (face straight)');
             } else {
               setCamError('Could not obtain video frame size.');
               setStatus('Camera error');
@@ -75,7 +77,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
         videoReadyRef.current = true;
         setCameraActive(true);
         setCaptureEnabled(true);
-        setStatus('Camera ready – click "Capture"');
+        setStatus('Camera ready – Capture Image 1/2 (face straight)');
       }, { once: true });
 
       video.addEventListener('error', (e) => {
@@ -99,6 +101,8 @@ const FacePrefilter = ({ onCaptureReady }) => {
     stopVideoTracks();
     resetVideoElement();
     videoReadyRef.current = false;
+    setCaptureCount(0);
+    setCapturedImages([]);
     setStatus('Camera stopped');
   };
 
@@ -121,37 +125,30 @@ const FacePrefilter = ({ onCaptureReady }) => {
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     
-    // Fix 1: Temporarily append to DOM (hidden) to force hardware rendering
     canvas.style.display = 'none';
     document.body.appendChild(canvas);
 
-    // Fix 2: Add willReadFrequently to optimize for getImageData calls
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-    // Fill with bright red to test
     ctx.fillStyle = 'red';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Fix 3: Explicitly define width and height in drawImage
     try {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     } catch (e) {
       console.error('drawImage failed:', e);
       setStatus('Capture error – check console');
-      document.body.removeChild(canvas); // Cleanup on error
+      document.body.removeChild(canvas);
       return;
     }
 
-    // Check a pixel
     const pixel = ctx.getImageData(10, 10, 1, 1).data;
     console.log('Pixel at (10,10):', pixel);
 
-    // Fix 4: Alert you immediately in the console if anti-fingerprinting is active
     if (pixel[0] === 0 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 0) {
       console.warn("⚠️ WARNING: Canvas read returned [0,0,0,0]. Your browser's Privacy Shields or Canvas Anti-Fingerprinting is blocking image capture! Disable extensions/shields for 127.0.0.1.");
     }
 
-    // Draw green crosshair
     ctx.strokeStyle = '#00ff00';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -164,11 +161,25 @@ const FacePrefilter = ({ onCaptureReady }) => {
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
     console.log('Data URL length:', dataUrl.length);
     
-    // Cleanup the hidden canvas
     document.body.removeChild(canvas);
 
-    onCaptureReady(dataUrl);
-    setStatus('Captured! Sending…');
+    // ── 2-Image Capture Flow (UPDATED) ────────────────────────
+    const newCaptures = [...capturedImages, dataUrl];
+    setCapturedImages(newCaptures);
+    const newCount = captureCount + 1;
+    setCaptureCount(newCount);
+
+    if (newCount === 1) {
+      setStatus('✅ Image 1/2 captured! Now tilt or turn your face slightly');
+    } else if (newCount === 2) {
+      setStatus('✅ All 2 images captured! Processing...');
+      setCaptureEnabled(false);
+      
+      // Send all 2 images as array to DealerDashboard
+      setTimeout(() => {
+        onCaptureReady(newCaptures);
+      }, 500);
+    }
   };
 
   useEffect(() => {
@@ -198,8 +209,33 @@ const FacePrefilter = ({ onCaptureReady }) => {
         ) : (
           <button onClick={stopCamera} className={styles.actionBtn}>Stop Camera</button>
         )}
-        {captureEnabled && (
-          <button onClick={capture} className={styles.captureBtn}>Capture</button>
+        {captureEnabled && captureCount < 2 && (
+          <button onClick={capture} className={styles.captureBtn}>
+            Capture {captureCount + 1}/2
+          </button>
+        )}
+      </div>
+      <div className={styles.captureProgress}>
+        {captureCount > 0 && (
+          <div style={{ textAlign: 'center', marginBottom: '10px' }}>
+            <span style={{ fontSize: '0.9rem', color: '#666' }}>
+              Progress: {captureCount} / 2 images captured
+            </span>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '5px', marginTop: '5px' }}>
+              {[1, 2].map((num) => (
+                <div
+                  key={num}
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    borderRadius: '50%',
+                    backgroundColor: captureCount >= num ? '#4CAF50' : '#ddd',
+                    transition: 'background-color 0.3s',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
         )}
       </div>
       <p className={styles.statusText}>{status}</p>
