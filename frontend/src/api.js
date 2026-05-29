@@ -3,7 +3,7 @@ import axios from "axios";
 const api = axios.create({
   baseURL: "http://localhost:8000/api",
   withCredentials: true, // ✅ IMPORTANT for auth + cookies
-  timeout: 30000, // ✅ prevents hanging requests
+  timeout: 60000, // ✅ prevents hanging requests
 });
 
 export const setAuth = (username, password) => {
