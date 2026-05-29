@@ -12,7 +12,11 @@ from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
 from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks, crop_face_with_landmarks_with_origin
-from ..services.attendance import verify_employee_face, log_attendance
+from ..services.attendance import (
+    verify_employee_face,
+    identify_employee_face,
+    log_attendance
+)
 
 router = APIRouter()
 
@@ -21,7 +25,7 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 
 class VerifyRequest(BaseModel):
-    employee_id: str
+    employee_id: Optional[str] = None
     image: Optional[str] = None       # Single image (backward compatibility)
     images: Optional[List[str]] = None  # Multiple images (3 recommended)
 
@@ -90,7 +94,7 @@ def _check_image_quality(img, debug_id=""):
     
     # Check blur using Laplacian variance (higher = sharper)
     laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if laplacian_var < 80:  # Threshold for blur detection
+    if laplacian_var < 40:  # Threshold for blur detection
         print(f"[QUALITY:{debug_id}] Rejected: Image too blurry (sharpness={laplacian_var:.1f})")
         return False, "Image too blurry. Please hold still and try again."
     
@@ -273,19 +277,61 @@ async def verify(request: VerifyRequest, req: Request = None):
     else:
         print(f"[VERIFY:{debug_id}] Multi-image mode: using standard threshold {match_threshold:.2f}")
     
-    # ── 4. 1:1 Verification ────────────────────────────────────────────────
-    # Fixed: Successfully retrieves employee_id from your structured VerifyRequest data model
-    employee = await verify_employee_face(request.employee_id, final_embedding, threshold=match_threshold)
-    
-    if not employee or not employee.get("verified"):
-        raise HTTPException(404, detail={
-            "code": "FACE_NOT_RECOGNIZED",
-            "message": "Face does not match the provided Employee ID or falls below similarity threshold.",
-        })
+    # ── 4. 1:1 or 1:N Verification ─────────────────────────────────────────
 
-    elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ Verified {employee['employee_id']} ({employee['name']}) "
-          f"similarity={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
+    if request.employee_id:
+
+        # 1:1 Verification
+        print(
+            f"[VERIFY:{debug_id}] "
+            f"1:1 Verification for ID "
+            f"{request.employee_id}"
+        )
+
+        employee = await verify_employee_face(
+            request.employee_id,
+            final_embedding,
+            threshold=match_threshold
+        )
+
+    else:
+
+        # 1:N Identification
+        print(
+            f"[VERIFY:{debug_id}] "
+            f"1:N Search across all employees"
+        )
+
+        employee = await identify_employee_face(
+            final_embedding,
+            threshold=match_threshold
+        )
+
+    if not employee or not employee.get("verified"):
+
+        raise HTTPException(
+            404,
+            detail={
+                "code": "FACE_NOT_RECOGNIZED",
+                "message":
+                    "Face does not match any registered "
+                    "employee or falls below similarity threshold.",
+            }
+        )
+
+    elapsed = round(
+        (time.perf_counter() - t0) * 1000
+    )
+
+    print(
+        f"[VERIFY:{debug_id}] ✅ Verified "
+        f"{employee['employee_id']} "
+        f"({employee['name']}) "
+        f"similarity={employee.get('similarity', 0.0):.4f} "
+        f"in {elapsed}ms"
+    )
+
+
 
     # ── 5. Log ─────────────────────────────────────────────────────────────
     await log_attendance(employee["employee_id"])

@@ -176,9 +176,20 @@ const FacePrefilter = ({ onCaptureReady }) => {
       setCaptureEnabled(false);
       
       // Send all 2 images as array to DealerDashboard
-      setTimeout(() => {
-        onCaptureReady(newCaptures);
-      }, 500);
+      setTimeout(async () => {
+  try {
+    console.log('=== CALLING onCaptureReady ===');
+    console.log('Captured images:', newCaptures);
+
+    await onCaptureReady(newCaptures);
+
+    console.log('=== onCaptureReady SUCCESS ===');
+
+  } catch (err) {
+    console.error('=== onCaptureReady FAILED ===');
+    console.error(err);
+  }
+}, 500);
     }
   };
 
