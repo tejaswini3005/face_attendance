@@ -7,7 +7,7 @@ import Spinner from "./common/Spinner";
 import { useEmployees } from "../hooks/useEmployees";
 import api, { clearAuth, extractError } from "../api";
 import styles from "./DealerDashboard.module.css";
-
+import ReportsPanel from "./ReportsPanel";
 /* ─────────────────────────────────────────────
    Verification Mode Constants
 ───────────────────────────────────────────── */
@@ -39,6 +39,13 @@ function AttendanceVerifier() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
+  const setVideoRef = useCallback((node) => {
+    videoRef.current = node;
+    if (node && streamRef.current) {
+      node.srcObject = streamRef.current;
+    }
+  }, []);
+
   const startCamera = useCallback(async () => {
     setCamError("");
     setResult(null);
@@ -47,13 +54,10 @@ function AttendanceVerifier() {
         video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
       });
       streamRef.current = stream;
+      setCameraActive(true);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        await new Promise((resolve) => {
-          videoRef.current.onloadedmetadata = resolve;
-        });
       }
-      setCameraActive(true);
     } catch {
       setCamError("Camera access denied or unavailable.");
     }
@@ -186,7 +190,7 @@ function AttendanceVerifier() {
       {cameraActive && !result && (
         <div className={styles.cameraPortal}>
           <div className={styles.videoWrapper}>
-            <video ref={videoRef} autoPlay muted playsInline className={styles.video} />
+            <video ref={setVideoRef} autoPlay muted playsInline className={styles.video} />
             <div className={styles.videoOverlay} />
             <div className={styles.focusFrame} />
           </div>
@@ -362,6 +366,21 @@ function DealerDashboard({ setUser }) {
               onDelete={deleteEmployee}
             />
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // ---- Reports mode ----
+  if (mode === "reports") {
+    return (
+      <div className={styles.screen}>
+        <div className={styles.screenContainer}>
+          <div className={styles.screenHeader}>
+            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <h2>Attendance Reports</h2>
+          </div>
+          <ReportsPanel />
         </div>
       </div>
     );

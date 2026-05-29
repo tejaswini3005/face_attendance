@@ -9,6 +9,7 @@ import { useEmployees } from '../hooks/useEmployees';
 import api, { clearAuth, extractError } from '../api';
 import styles from './SuperDashboard.module.css';
 import AttendanceDashboard from './AttendanceDashboard';
+import PermissionPanel from './PermissionPanel';
 
 /* ─────────────────────────────────────────────
    Helper: safely stringify an error for display
@@ -74,8 +75,13 @@ function SuperDashboard({ setUser }) {
   };
 
   const handleUpdateFace = async (empId, formData) => {
-    await api.put(`/employees/${empId}/face`, formData);
-    setUserMsg('✅ Face updated');
+    try {
+      await api.put(`/employees/${empId}/face`, formData);
+      setUserMsg('✅ Face updated successfully');
+      fetchEmployees();
+    } catch (err) {
+      setUserMsg(`❌ Update failed: ${extractError(err)}`);
+    }
   };
 
   const handleCreateUser = async () => {
@@ -144,9 +150,12 @@ function SuperDashboard({ setUser }) {
 
         {/* ── Header ── */}
         <div className={styles.header}>
-          <div>
-            <h1 className={styles.title}>Super Dashboard</h1>
-            <p className={styles.sub}>Full system administration</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1.2rem' }}>
+            <button onClick={handleLogout} className={styles.backButton} title="Back to Login">‹</button>
+            <div>
+              <h1 className={styles.title}>Super Dashboard</h1>
+              <p className={styles.sub}>Full system administration</p>
+            </div>
           </div>
           <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
         </div>
@@ -266,7 +275,10 @@ function SuperDashboard({ setUser }) {
         </div>
 
       </div>
-
+      {/* ── Permission Management ── */}
+        <div className={styles.card}>
+          <PermissionPanel users={users} />
+        </div>
       {/* ── Modals ── */}
       {showAddForm && (
         <div className={styles.modalOverlay} onClick={() => setShowAddForm(false)}>
