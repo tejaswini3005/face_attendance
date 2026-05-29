@@ -216,40 +216,11 @@ def _extract_embedding(
             "Invalid face boundaries calculated."
         )
 
-    try:
-
-        face_crop_candidate, origin_candidate = (
-            crop_face_with_landmarks_with_origin(
-                img,
-                {
-                    "left_eye": kpts_abs[0],
-                    "right_eye": kpts_abs[1],
-                    "nose": kpts_abs[2],
-                    "mouth_left": kpts_abs[3],
-                    "mouth_right": kpts_abs[4],
-                },
-                out_size=224,
-            )
-        )
-
-        if (
-            face_crop_candidate is not None
-            and face_crop_candidate.size > 0
-        ):
-
-            face_crop = face_crop_candidate
-
-            crop_origin = np.array(
-                origin_candidate,
-                dtype=np.float32
-            )
-
-    except Exception as e:
-
-        print(
-            f"[DEBUG:{debug_id}] "
-            f"Landmark crop fallback failed: {e}"
-        )
+    # Use simple crop, allowing the robust 5-point affine alignment in CVLFaceRecognizer to correct angles/tilts perfectly.
+    crop_origin = np.array(
+        [max(0, x1), max(0, y1)],
+        dtype=np.float32
+    )
 
     keypoints_rel = kpts_abs - crop_origin
 
@@ -521,7 +492,7 @@ async def update_name(
 
 # ---------------------------------------------------------------------------
 # PUT /employees/{emp_id}/face
-# Requires can_add_employee permission
+# Requires can_update_face_id permission
 # ---------------------------------------------------------------------------
 
 @router.put("/employees/{emp_id}/face")
@@ -533,7 +504,7 @@ async def update_face(
 
     _=Depends(
         require_permission(
-            "can_add_employee"
+            "can_update_face_id"
         )
     ),
 ):

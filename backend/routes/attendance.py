@@ -145,7 +145,7 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
         if not is_real:
             return None, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
 
-        crop_origin = np.array([x1, y1], dtype=np.float32)
+        crop_origin = np.array([max(0, x1), max(0, y1)], dtype=np.float32)
         keypoints_rel = kpts_abs - crop_origin
         embedding = recognizer.get_embedding(face_crop, keypoints_rel, debug_id=debug_id)
         return embedding, True, None
@@ -205,9 +205,9 @@ async def verify(request: VerifyRequest, req: Request = None):
             embedding, success, error_msg = _extract_embedding_single(img, sub_id)
             if success and embedding is not None:
                 embeddings.append(embedding)
-                print(f"[{sub_id}] ✅ Embedding extracted")
+                print(f"[{sub_id}] [OK] Embedding extracted")
             else:
-                print(f"[{sub_id}] ❌ {error_msg}")
+                print(f"[{sub_id}] [FAIL] {error_msg}")
         except Exception as e:
             print(f"[{sub_id}] Exception: {e}")
 
@@ -223,10 +223,8 @@ async def verify(request: VerifyRequest, req: Request = None):
     final_embedding = np.mean(np.array(embeddings, dtype=np.float32), axis=0)
     final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
 
-    # ── 3. Threshold (stricter for single image) ───────────────────────────
+    # ── 3. Threshold ────────────────────────────────────────────────────────
     match_threshold = settings.MATCH_THRESHOLD
-    if len(embeddings) == 1:
-        match_threshold += 0.05
     print(f"[VERIFY:{debug_id}] Threshold={match_threshold:.2f}")
 
     # ── 4. 1:1 or 1:N ─────────────────────────────────────────────────────
@@ -235,9 +233,55 @@ async def verify(request: VerifyRequest, req: Request = None):
         employee = await verify_employee_face(
             request.employee_id, final_embedding, threshold=match_threshold
         )
+        if not employee or not employee.get("verified"):
+            # Fallback: Try with horizontally flipped images
+            print(f"[VERIFY:{debug_id}] Match failed. Trying with horizontally flipped images (mirror fallback)...")
+            flipped_embeddings = []
+            for idx, b64_img in enumerate(images_to_process):
+                sub_id = f"{debug_id}_flipped_img{idx + 1}"
+                try:
+                    img_data = _decode_base64_image(b64_img)
+                    if img_data is not None:
+                        img_flipped = cv2.flip(img_data, 1)
+                        emb, success, error_msg = _extract_embedding_single(img_flipped, sub_id)
+                        if success and emb is not None:
+                            flipped_embeddings.append(emb)
+                except Exception as e:
+                    print(f"[{sub_id}] Mirror extract failed: {e}")
+            if flipped_embeddings:
+                final_flipped = np.mean(np.array(flipped_embeddings, dtype=np.float32), axis=0)
+                final_flipped = final_flipped / (np.linalg.norm(final_flipped) + 1e-8)
+                employee_flipped = await verify_employee_face(
+                    request.employee_id, final_flipped, threshold=match_threshold
+                )
+                if employee_flipped and employee_flipped.get("verified"):
+                    employee = employee_flipped
+                    print(f"[VERIFY:{debug_id}] Mirror-image fallback matched successfully! Similarity={employee.get('similarity', 0.0):.4f}")
     else:
         print(f"[VERIFY:{debug_id}] 1:N search")
         employee = await identify_employee_face(final_embedding, threshold=match_threshold)
+        if not employee or not employee.get("verified"):
+            # Fallback: Try with horizontally flipped images
+            print(f"[VERIFY:{debug_id}] 1:N Match failed. Trying with horizontally flipped images (mirror fallback)...")
+            flipped_embeddings = []
+            for idx, b64_img in enumerate(images_to_process):
+                sub_id = f"{debug_id}_flipped_img{idx + 1}"
+                try:
+                    img_data = _decode_base64_image(b64_img)
+                    if img_data is not None:
+                        img_flipped = cv2.flip(img_data, 1)
+                        emb, success, error_msg = _extract_embedding_single(img_flipped, sub_id)
+                        if success and emb is not None:
+                            flipped_embeddings.append(emb)
+                except Exception as e:
+                    print(f"[{sub_id}] Mirror extract failed: {e}")
+            if flipped_embeddings:
+                final_flipped = np.mean(np.array(flipped_embeddings, dtype=np.float32), axis=0)
+                final_flipped = final_flipped / (np.linalg.norm(final_flipped) + 1e-8)
+                employee_flipped = await identify_employee_face(final_flipped, threshold=match_threshold)
+                if employee_flipped and employee_flipped.get("verified"):
+                    employee = employee_flipped
+                    print(f"[VERIFY:{debug_id}] Mirror-image fallback matched successfully!")
 
     if not employee or not employee.get("verified"):
         raise HTTPException(404, detail={
@@ -249,7 +293,7 @@ async def verify(request: VerifyRequest, req: Request = None):
     await log_attendance(employee["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
+    print(f"[VERIFY:{debug_id}] [OK] {employee['employee_id']} ({employee['name']}) "
           f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
     return {
@@ -297,17 +341,32 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
 
-    result = await vector_db.search(embedding, threshold=0.90)
+    result = await vector_db.search(embedding, threshold=settings.MATCH_THRESHOLD)
+    if result is None:
+        # Fallback: Try with horizontally flipped image
+        print(f"[AUTO-SEARCH:{debug_id}] Match failed. Trying with horizontally flipped image (mirror fallback)...")
+        try:
+            img_flipped = cv2.flip(img, 1)
+            flipped_emb, success, error_msg = _extract_embedding_single(img_flipped, debug_id)
+            if success and flipped_emb is not None:
+                flipped_emb = flipped_emb / (np.linalg.norm(flipped_emb) + 1e-8)
+                result_flipped = await vector_db.search(flipped_emb, threshold=settings.MATCH_THRESHOLD)
+                if result_flipped is not None:
+                    result = result_flipped
+                    print(f"[AUTO-SEARCH:{debug_id}] Mirror-image fallback matched successfully! Similarity={result.get('score', 0.0):.4f}")
+        except Exception as e:
+            print(f"[AUTO-SEARCH:{debug_id}] Mirror-image fallback failed: {e}")
+
     if result is None:
         raise HTTPException(404, detail={
             "code": "NO_MATCH",
-            "message": "No matching employee found. Similarity below 90% threshold."
+            "message": f"No matching employee found. Similarity below required threshold ({settings.MATCH_THRESHOLD * 100:.0f}%)."
         })
 
     await log_attendance(result["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[AUTO-SEARCH:{debug_id}] ✅ {result['employee_id']} ({result['name']}) "
+    print(f"[AUTO-SEARCH:{debug_id}] [OK] {result['employee_id']} ({result['name']}) "
           f"sim={result['score']:.4f} in {elapsed}ms")
 
     return {

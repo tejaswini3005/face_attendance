@@ -38,8 +38,6 @@ class DealerPermission(Base):
     can_delete_employee = Column(Boolean, default=False)
     can_view_all_logs = Column(Boolean, default=True)
     can_register_devices = Column(Boolean, default=False)
-    can_update_face_id = Column(Boolean, default=False)
-    can_modify_attendance = Column(Boolean, default=False)
 
     dealer = relationship("Dealer", back_populates="permissions")
 

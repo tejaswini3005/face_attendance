@@ -51,7 +51,7 @@ async def register_employee(
             # ───────────────────────────────────────────────────────────────
             # 2. Store embedding in Qdrant
             # ───────────────────────────────────────────────────────────────
-            vector_db.upsert(employee_id, embedding_list)
+            vector_db.upsert(employee_id, name, embedding_list)
 
             # ───────────────────────────────────────────────────────────────
             # 3. Commit only if both succeed
@@ -111,7 +111,7 @@ async def verify_employee_face(
         employee_name = row[0]
 
     # Step 2: Fetch embedding from Qdrant
-    stored_vector = vector_db.get_vector_by_id(employee_id)
+    stored_vector = vector_db.get_vector_by_employee_id(employee_id)
 
     if stored_vector is None:
         print(
@@ -191,11 +191,7 @@ async def identify_employee_face(
     )
 
     # Search entire Qdrant DB
-    hits = vector_db.search_face(
-        current_embedding_list,
-        limit=1
-    )
-
+    hits = await vector_db.search(current_embedding_list)
     # No matches found
     if not hits:
         print(
@@ -297,6 +293,25 @@ async def log_attendance(
             )
 
             raise e
+
+async def fetch_logs_for_employee(employee_id: str):
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text("""
+                SELECT employee_id, status, timestamp
+                FROM attendance_logs
+                WHERE employee_id = :employee_id
+                ORDER BY timestamp DESC
+            """),
+            {"employee_id": employee_id}
+        )
+        rows = result.fetchall()
+        if not rows:
+            return None
+        return [
+            {"employee_id": r[0], "status": r[1], "timestamp": str(r[2])}
+            for r in rows
+        ]
 
 async def fetch_logs(limit: int = 100):
     async with AsyncSessionLocal() as session:
@@ -409,9 +424,10 @@ async def update_employee_name(
 
 async def update_employee_embedding(
     employee_id: str,
-    embedding: np.ndarray
+    embedding: np.ndarray | list
 ):
-    vector_db.upsert(employee_id, embedding.tolist())
+    emb_list = embedding.tolist() if hasattr(embedding, "tolist") else list(embedding)
+    vector_db.upsert(employee_id, "", emb_list)
 
     return True
 
@@ -491,7 +507,7 @@ async def find_employee_by_embedding(embedding, threshold: float = MIN_MATCH_SIM
     
     # 2. Search Qdrant
     qdrant = QdrantDB()
-    hits = qdrant.search_face(embedding_list, limit=1)
+    hits = await qdrant.search(embedding_list)
     
     # 3. Block if the score exceeds the threshold
     if hits and hits[0].score >= threshold:
