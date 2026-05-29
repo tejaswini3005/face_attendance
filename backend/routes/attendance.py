@@ -87,7 +87,7 @@ def _check_image_quality(img, debug_id=""):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
     brightness = np.mean(gray)
-    if brightness < 40:
+    if brightness < 10:
         print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
         return False, "Image too dark. Please ensure adequate lighting."
     if brightness > 220:
@@ -95,7 +95,7 @@ def _check_image_quality(img, debug_id=""):
         return False, "Image too bright. Please adjust lighting."
 
     sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if sharpness < 40:
+    if sharpness < 10:
         print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
 
@@ -226,7 +226,7 @@ async def verify(request: VerifyRequest, req: Request = None):
     # ── 3. Threshold (stricter for single image) ───────────────────────────
     match_threshold = settings.MATCH_THRESHOLD
     if len(embeddings) == 1:
-        match_threshold += 0.02
+        match_threshold += 0.05
     print(f"[VERIFY:{debug_id}] Threshold={match_threshold:.2f}")
 
     # ── 4. 1:1 or 1:N ─────────────────────────────────────────────────────
