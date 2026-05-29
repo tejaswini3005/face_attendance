@@ -122,24 +122,6 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
         crop_origin = np.array([x1, y1], dtype=np.float32)
         face_crop_selected = face_crop
 
-        try:
-            face_crop_candidate, origin_candidate = crop_face_with_landmarks_with_origin(
-                img,
-                {
-                    "left_eye":    kpts_abs[0],
-                    "right_eye":   kpts_abs[1],
-                    "nose":        kpts_abs[2],
-                    "mouth_left":  kpts_abs[3],
-                    "mouth_right": kpts_abs[4],
-                },
-                out_size=224,
-            )
-            if face_crop_candidate is not None and face_crop_candidate.size > 0:
-                face_crop_selected = face_crop_candidate
-                crop_origin = np.array(origin_candidate, dtype=np.float32)
-        except Exception as e:
-            print(f"[DEBUG:{debug_id}] Landmark crop fallback: {e}")
-
         keypoints_rel = kpts_abs - crop_origin
         embedding = recognizer.get_embedding(face_crop_selected, keypoints_rel, debug_id=debug_id)
         return embedding, True, None
