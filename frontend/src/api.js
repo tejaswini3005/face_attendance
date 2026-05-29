@@ -1,57 +1,29 @@
-import axios from "axios";
+// File: src/api.js
+import axios from 'axios';
 
 const api = axios.create({
-  baseURL: "http://localhost:8000/api",
-  withCredentials: true, // ✅ IMPORTANT for auth + cookies
-  timeout: 30000, // ✅ prevents hanging requests
+  baseURL: 'http://127.0.0.1:8000/api',
 });
 
 export const setAuth = (username, password) => {
-  const encoded = btoa(`${username}:${password}`);
-  api.defaults.headers.common["Authorization"] = `Basic ${encoded}`;
+  const token = btoa(`${username}:${password}`);
+  api.defaults.headers.common['Authorization'] = `Basic ${token}`;
 };
 
 export const clearAuth = () => {
-  delete api.defaults.headers.common["Authorization"];
+  delete api.defaults.headers.common['Authorization'];
 };
 
-// -------------------- ERROR HANDLING --------------------
 export const extractError = (err) => {
-  const data = err?.response?.data;
-
-  if (!data) return err?.message || "Network error";
-
-  if (typeof data.detail === "string") return data.detail;
-
-  if (Array.isArray(data.detail)) {
-    return data.detail.map((d) => d?.msg || JSON.stringify(d)).join(", ");
+  const detail = err?.response?.data?.detail;
+  if (!detail) {
+    return err?.message || 'An unexpected error occurred';
   }
-
-  if (typeof data.detail === "object") {
-    return data.detail.message || JSON.stringify(data.detail);
+  if (Array.isArray(detail)) {
+    return detail.map((d) => d?.msg || JSON.stringify(d)).join(', ');
   }
-
-  return JSON.stringify(data);
+  if (typeof detail === 'string') return detail;
+  return JSON.stringify(detail);
 };
-
-// -------------------- DEBUG INTERCEPTORS (VERY USEFUL) --------------------
-api.interceptors.request.use(
-  (config) => {
-    console.log(`➡️ ${config.method?.toUpperCase()} ${config.url}`);
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
-
-api.interceptors.response.use(
-  (response) => {
-    console.log(`⬅️ ${response.status}`, response.config.url);
-    return response;
-  },
-  (error) => {
-    console.error("❌ API ERROR:", extractError(error));
-    return Promise.reject(error);
-  }
-);
 
 export default api;

@@ -15,9 +15,8 @@ function safeErrorMsg(err) {
   if (!err) return "Unknown error";
   if (typeof err === "string") return err;
   if (typeof err === "object") {
-    if (Array.isArray(err)) {
+    if (Array.isArray(err))
       return err.map((e) => e?.msg || JSON.stringify(e)).join(", ");
-    }
     return err.message || err.detail || JSON.stringify(err);
   }
   return String(err);
@@ -33,7 +32,6 @@ function SuperDashboard({ setUser }) {
     updateEmployeeName,
     deleteEmployee,
   } = useEmployees();
-
   const [users, setUsers] = useState([]);
   const [userMsg, setUserMsg] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -43,6 +41,10 @@ function SuperDashboard({ setUser }) {
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState("dealer");
+  const [canAddEmployee, setCanAddEmployee] = useState(true);
+  const [canDeleteEmployee, setCanDeleteEmployee] = useState(false);
+  const [canViewLogs, setCanViewLogs] = useState(true);
+  const [canRegisterDevices, setCanRegisterDevices] = useState(false);
 
   useEffect(() => {
     fetchEmployees();
@@ -74,8 +76,12 @@ function SuperDashboard({ setUser }) {
   };
 
   const handleUpdateFace = async (empId, formData) => {
-    await api.put(`/employees/${empId}/face`, formData);
-    setUserMsg("✅ Face updated");
+    try {
+      await api.put(`/employees/${empId}/face`, formData);
+      setUserMsg("✅ Face updated");
+    } catch (err) {
+      setUserMsg(`❌ Update failed: ${extractError(err)}`);
+    }
   };
 
   const handleCreateUser = async () => {
@@ -87,12 +93,20 @@ function SuperDashboard({ setUser }) {
     fd.append("username", newUsername.trim());
     fd.append("password", newPassword);
     fd.append("role", newRole);
+    fd.append("can_add_employee", canAddEmployee);
+    fd.append("can_delete_employee", canDeleteEmployee);
+    fd.append("can_view_all_logs", canViewLogs);
+    fd.append("can_register_devices", canRegisterDevices);
     try {
       await api.post("/admin/users", fd);
       setUserMsg(`✅ User "${newUsername}" created`);
       setNewUsername("");
       setNewPassword("");
       setNewRole("dealer");
+      setCanAddEmployee(true);
+      setCanDeleteEmployee(false);
+      setCanViewLogs(true);
+      setCanRegisterDevices(false);
       fetchUsers();
     } catch (err) {
       setUserMsg(`❌ Create failed: ${extractError(err)}`);
@@ -107,6 +121,23 @@ function SuperDashboard({ setUser }) {
       fetchUsers();
     } catch (err) {
       setUserMsg(`❌ Delete failed: ${extractError(err)}`);
+    }
+  };
+
+  const handleUpdatePermission = async (userId, field, value, currentPerms) => {
+    try {
+      const payload = {
+        can_add_employee: currentPerms?.can_add_employee ?? false,
+        can_delete_employee: currentPerms?.can_delete_employee ?? false,
+        can_view_all_logs: currentPerms?.can_view_all_logs ?? false,
+        can_register_devices: currentPerms?.can_register_devices ?? false,
+        [field]: value,
+      };
+      await api.put(`/admin/users/${userId}/permissions`, payload);
+      setUserMsg("✅ Permissions updated successfully");
+      fetchUsers();
+    } catch (err) {
+      setUserMsg(`❌ Failed to update permissions: ${extractError(err)}`);
     }
   };
 
@@ -141,11 +172,10 @@ function SuperDashboard({ setUser }) {
   return (
     <div className={styles.dashboard}>
       <div className={styles.container}>
-        {/* Header */}
         <div className={styles.header}>
           <div>
-            <h1 className={styles.title}>Super Dashboard</h1>
-            <p className={styles.sub}>Full system administration</p>
+            <h1>Super Dashboard</h1>
+            <p>Full system administration</p>
           </div>
           <button onClick={handleLogout} className={styles.logoutBtn}>
             Logout
@@ -154,9 +184,9 @@ function SuperDashboard({ setUser }) {
 
         <AttendanceDashboard />
 
-        {/* Search Card */}
+        {/* Search */}
         <div className={styles.card}>
-          <h3 className={styles.cardTitle}>🔍 Search Employee by LMS ID</h3>
+          <h3>🔍 Search Employee by LMS ID</h3>
           <div className={styles.searchRow}>
             <input
               type="text"
@@ -164,7 +194,6 @@ function SuperDashboard({ setUser }) {
               onChange={(e) => setSearchLmsId(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               className={styles.input}
-              placeholder="Enter LMS ID…"
             />
             <button onClick={handleSearch} className={styles.primaryBtn}>
               Search
@@ -173,11 +202,9 @@ function SuperDashboard({ setUser }) {
           {searchResult && (
             <div className={styles.resultBox}>
               {searchResult.error ? (
-                <p className={styles.errorText}>
-                  ❌ {safeErrorMsg(searchResult.error)}
-                </p>
+                <p>❌ {safeErrorMsg(searchResult.error)}</p>
               ) : (
-                <table className={styles.infoTable}>
+                <table>
                   <tbody>
                     <tr>
                       <th>LMS ID</th>
@@ -209,7 +236,7 @@ function SuperDashboard({ setUser }) {
         {/* Employee Records */}
         <div className={styles.card}>
           <div className={styles.flexBetween}>
-            <h3 className={styles.cardTitle}>📋 Employee Records</h3>
+            <h3>📋 Employee Records</h3>
             <button
               onClick={() => setShowAddForm(true)}
               className={styles.addBtn}
@@ -219,7 +246,7 @@ function SuperDashboard({ setUser }) {
           </div>
           <StatusBanner message={userMsg} onDismiss={() => setUserMsg("")} />
           {loading ? (
-            <div className={styles.loadingRow}>
+            <div>
               <Spinner /> Loading…
             </div>
           ) : (
@@ -234,10 +261,13 @@ function SuperDashboard({ setUser }) {
 
         {/* System Users */}
         <div className={styles.card}>
-          <h3 className={styles.cardTitle}>👥 System Users</h3>
-          <div className={styles.userFormRow}>
+          <h3>👥 System Users (Dealers)</h3>
+          <div
+            className={styles.userFormRow}
+            style={{ flexWrap: "wrap", gap: "15px" }}
+          >
             <input
-              placeholder="Username"
+              placeholder="Dealer Name/Email"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
               className={styles.input}
@@ -249,16 +279,52 @@ function SuperDashboard({ setUser }) {
               onChange={(e) => setNewPassword(e.target.value)}
               className={styles.input}
             />
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "6px" }}
+            >
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canAddEmployee}
+                  onChange={(e) => setCanAddEmployee(e.target.checked)}
+                />{" "}
+                Can Add Employees
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canDeleteEmployee}
+                  onChange={(e) => setCanDeleteEmployee(e.target.checked)}
+                />{" "}
+                Can Delete Employees
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canViewLogs}
+                  onChange={(e) => setCanViewLogs(e.target.checked)}
+                />{" "}
+                Can View Logs
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canRegisterDevices}
+                  onChange={(e) => setCanRegisterDevices(e.target.checked)}
+                />{" "}
+                Can Register Devices
+              </label>
+            </div>
             <select
               value={newRole}
               onChange={(e) => setNewRole(e.target.value)}
               className={styles.select}
             >
               <option value="dealer">Dealer</option>
-              <option value="super">Super User</option>
+              <option value="super">Super Admin</option>
             </select>
             <button onClick={handleCreateUser} className={styles.primaryBtn}>
-              Add User
+              Add Dealer
             </button>
           </div>
           <div className={styles.tableResponsive}>
@@ -268,35 +334,109 @@ function SuperDashboard({ setUser }) {
                   <th>ID</th>
                   <th>Username</th>
                   <th>Role</th>
+                  <th>Permissions</th>
                   <th>Created</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                {users.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className={styles.emptyRow}>
-                      No users found.
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>{u.id}</td>
+                    <td>{u.username}</td>
+                    <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
+                    <td>
+                      {u.role === "dealer" ? (
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "5px",
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={u.permissions?.can_add_employee || false}
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_add_employee",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            Add Employees
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={
+                                u.permissions?.can_delete_employee || false
+                              }
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_delete_employee",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            Delete Employees
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={
+                                u.permissions?.can_view_all_logs || false
+                              }
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_view_all_logs",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            View Logs
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={
+                                u.permissions?.can_register_devices || false
+                              }
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_register_devices",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            Register Devices
+                          </label>
+                        </div>
+                      ) : (
+                        <span style={{ color: "#888" }}>All Access</span>
+                      )}
+                    </td>
+                    <td>{new Date(u.created_at).toLocaleString()}</td>
+                    <td>
+                      <button
+                        onClick={() => handleDeleteUser(u.id, u.username)}
+                        className={styles.dangerBtnSm}
+                      >
+                        Delete
+                      </button>
                     </td>
                   </tr>
-                ) : (
-                  users.map((u) => (
-                    <tr key={u.id}>
-                      <td>{u.id}</td>
-                      <td>{u.username}</td>
-                      <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                      <td>{new Date(u.created_at).toLocaleString()}</td>
-                      <td>
-                        <button
-                          onClick={() => handleDeleteUser(u.id, u.username)}
-                          className={styles.dangerBtnSm}
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
@@ -304,7 +444,7 @@ function SuperDashboard({ setUser }) {
 
         {/* Permission Management */}
         <div className={styles.card}>
-          <h3 className={styles.cardTitle}>🔐 Permission Management</h3>
+          <h3>🔐 Permission Management</h3>
           <p
             style={{ color: "#6b7280", fontSize: "14px", marginBottom: "16px" }}
           >
@@ -314,16 +454,9 @@ function SuperDashboard({ setUser }) {
         </div>
       </div>
 
-      {/* Modals */}
       {showAddForm && (
-        <div
-          className={styles.modalOverlay}
-          onClick={() => setShowAddForm(false)}
-        >
-          <div
-            className={styles.modalCard}
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalCard}>
             <RegisterEmployeeForm
               onRegister={handleRegister}
               onCancel={() => setShowAddForm(false)}
