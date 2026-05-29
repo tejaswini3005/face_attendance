@@ -1,29 +1,29 @@
 // src/components/DealerDashboard.jsx
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import FacePrefilter from './FacePrefilter';
-import { EmployeeTable } from './EmployeeTable';
-import { RegisterEmployeeForm } from './RegisterEmployeeForm';
-import StatusBanner from './common/StatusBanner';
-import Spinner from './common/Spinner';
-import { useEmployees } from '../hooks/useEmployees';
-import api, { clearAuth, extractError } from '../api';
-import styles from './DealerDashboard.module.css';
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import FacePrefilter from "./FacePrefilter";
+import { EmployeeTable } from "./EmployeeTable";
+import { RegisterEmployeeForm } from "./RegisterEmployeeForm";
+import StatusBanner from "./common/StatusBanner";
+import Spinner from "./common/Spinner";
+import { useEmployees } from "../hooks/useEmployees";
+import api, { clearAuth, extractError } from "../api";
+import styles from "./DealerDashboard.module.css";
 
 /* ─────────────────────────────────────────────
    Verification Mode Constants
 ───────────────────────────────────────────── */
-const MODE_LMS  = 'lms';
-const MODE_AUTO = 'auto';
+const MODE_LMS = "lms";
+const MODE_AUTO = "auto";
 
 /* ─────────────────────────────────────────────
    Helper: safely stringify an error for display
 ───────────────────────────────────────────── */
 function safeErrorMsg(err) {
-  if (!err) return 'Unknown error';
-  if (typeof err === 'string') return err;
-  if (typeof err === 'object') {
+  if (!err) return "Unknown error";
+  if (typeof err === "string") return err;
+  if (typeof err === "object") {
     if (Array.isArray(err)) {
-      return err.map((e) => e?.msg || JSON.stringify(e)).join(', ');
+      return err.map((e) => e?.msg || JSON.stringify(e)).join(", ");
     }
     return err.message || err.detail || JSON.stringify(err);
   }
@@ -35,22 +35,26 @@ function safeErrorMsg(err) {
    Handles both LMS-ID mode and Auto-Search mode
 ───────────────────────────────────────────── */
 function AttendanceVerifier() {
-  const [mode, setMode]               = useState(MODE_LMS);
-  const [lmsInput, setLmsInput]       = useState('');
+  const [mode, setMode] = useState(MODE_LMS);
+  const [lmsInput, setLmsInput] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
-  const [capturing, setCapturing]     = useState(false);
-  const [result, setResult]           = useState(null);
-  const [camError, setCamError]       = useState('');
-  const videoRef  = useRef(null);
+  const [capturing, setCapturing] = useState(false);
+  const [result, setResult] = useState(null);
+  const [camError, setCamError] = useState("");
+  const videoRef = useRef(null);
   const streamRef = useRef(null);
 
   /* ── Camera helpers ── */
   const startCamera = useCallback(async () => {
-    setCamError('');
+    setCamError("");
     setResult(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: {
+          facingMode: "user",
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
       });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -61,7 +65,7 @@ function AttendanceVerifier() {
       }
       setCameraActive(true);
     } catch {
-      setCamError('Camera access denied or unavailable.');
+      setCamError("Camera access denied or unavailable.");
     }
   }, []);
 
@@ -75,8 +79,8 @@ function AttendanceVerifier() {
   const switchMode = (newMode) => {
     stopCamera();
     setResult(null);
-    setLmsInput('');
-    setCamError('');
+    setLmsInput("");
+    setCamError("");
     setMode(newMode);
     if (newMode === MODE_AUTO) {
       setTimeout(() => startCamera(), 100);
@@ -95,34 +99,41 @@ function AttendanceVerifier() {
     setCapturing(true);
     setResult(null);
 
-    const video  = videoRef.current;
-    const canvas = document.createElement('canvas');
-    canvas.width  = video.videoWidth  || 640;
+    const video = videoRef.current;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 640;
     canvas.height = video.videoHeight || 480;
-    canvas.getContext('2d').drawImage(video, 0, 0);
+    canvas.getContext("2d").drawImage(video, 0, 0);
 
-    canvas.toBlob(async (blob) => {
-      const fd = new FormData();
-      fd.append('file', blob, 'capture.jpg');
+    try {
+      let res;
 
-      try {
-        let res;
-        if (mode === MODE_LMS) {
-          fd.append('employee_id', lmsInput.trim());
-          res = await api.post('/attendance/verify', fd);
-        } else {
-          res = await api.post('/attendance/auto-search', fd);
-        }
-        stopCamera();
-        setResult({ success: true, ...res.data });
-      } catch (err) {
-        const detail = err?.response?.data?.detail;
-        const msg    = safeErrorMsg(detail) || err?.message || 'Verification failed';
-        setResult({ error: msg });
-      } finally {
-        setCapturing(false);
+      if (mode === MODE_LMS) {
+        // JSON + base64 — matches backend VerifyRequest model
+        const b64 = canvas.toDataURL("image/jpeg", 0.95);
+        res = await api.post("/attendance/verify", {
+          employee_id: lmsInput.trim(),
+          image: b64,
+        });
+      } else {
+        // FormData — matches backend auto-search UploadFile
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.95),
+        );
+        const fd = new FormData();
+        fd.append("file", blob, "capture.jpg");
+        res = await api.post("/attendance/auto-search", fd);
       }
-    }, 'image/jpeg', 0.95);
+
+      stopCamera();
+      setResult({ success: true, ...res.data });
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      const msg = safeErrorMsg(detail) || err?.message || "Verification failed";
+      setResult({ error: msg });
+    } finally {
+      setCapturing(false);
+    }
   };
 
   const handleRetry = () => {
@@ -134,11 +145,10 @@ function AttendanceVerifier() {
 
   return (
     <div className={styles.verifySection}>
-
       {/* ── Mode Toggle ── */}
       <div className={styles.modeToggle}>
         <button
-          className={`${styles.modeBtn} ${mode === MODE_LMS ? styles.modeBtnActive : ''}`}
+          className={`${styles.modeBtn} ${mode === MODE_LMS ? styles.modeBtnActive : ""}`}
           onClick={() => switchMode(MODE_LMS)}
         >
           <span className={styles.modeBtnIcon}>🪪</span>
@@ -148,7 +158,7 @@ function AttendanceVerifier() {
           </span>
         </button>
         <button
-          className={`${styles.modeBtn} ${mode === MODE_AUTO ? styles.modeBtnActive : ''}`}
+          className={`${styles.modeBtn} ${mode === MODE_AUTO ? styles.modeBtnActive : ""}`}
           onClick={() => switchMode(MODE_AUTO)}
         >
           <span className={styles.modeBtnIcon}>🔎</span>
@@ -163,7 +173,7 @@ function AttendanceVerifier() {
       <p className={styles.modeDesc}>
         {mode === MODE_LMS
           ? "Enter your LMS ID, activate the camera, then capture to verify."
-          : 'Capture face directly — system searches the vector database automatically (≥ 90% similarity).'}
+          : "Capture face directly — system searches the vector database automatically (≥ 90% similarity)."}
       </p>
 
       {/* ── LMS Input (Mode 1 only) ── */}
@@ -174,14 +184,16 @@ function AttendanceVerifier() {
             placeholder="Enter LMS ID…"
             value={lmsInput}
             onChange={(e) => setLmsInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && lmsReady && !cameraActive && startCamera()}
+            onKeyDown={(e) =>
+              e.key === "Enter" && lmsReady && !cameraActive && startCamera()
+            }
           />
           <button
             className={styles.primaryBtn}
             onClick={startCamera}
             disabled={!lmsReady || cameraActive}
           >
-            {cameraActive ? '📷 Camera On' : '📷 Activate Camera'}
+            {cameraActive ? "📷 Camera On" : "📷 Activate Camera"}
           </button>
         </div>
       )}
@@ -193,7 +205,13 @@ function AttendanceVerifier() {
       {cameraActive && !result && (
         <div className={styles.cameraPortal}>
           <div className={styles.videoWrapper}>
-            <video ref={videoRef} autoPlay muted playsInline className={styles.video} />
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className={styles.video}
+            />
             <div className={styles.videoOverlay} />
             <div className={styles.focusFrame} />
           </div>
@@ -203,18 +221,26 @@ function AttendanceVerifier() {
               onClick={captureAndVerify}
               disabled={capturing}
             >
-              {capturing
-                ? <><span className={styles.captureSpinner} /> Verifying…</>
-                : '📸 Capture & Verify'}
+              {capturing ? (
+                <>
+                  <span className={styles.captureSpinner} /> Verifying…
+                </>
+              ) : (
+                "📸 Capture & Verify"
+              )}
             </button>
-            <button className={styles.cancelCamBtn} onClick={stopCamera}>Cancel</button>
+            <button className={styles.cancelCamBtn} onClick={stopCamera}>
+              Cancel
+            </button>
           </div>
         </div>
       )}
 
       {/* ── Result ── */}
       {result && (
-        <div className={`${styles.resultCard} ${result.error ? styles.resultError : styles.resultSuccess}`}>
+        <div
+          className={`${styles.resultCard} ${result.error ? styles.resultError : styles.resultSuccess}`}
+        >
           {result.error ? (
             <>
               <span className={styles.resultIcon}>❌</span>
@@ -227,21 +253,31 @@ function AttendanceVerifier() {
             <>
               <span className={styles.resultIcon}>✅</span>
               <div className={styles.resultInfo}>
-                <strong>{result.message || 'Attendance Marked Successfully'}</strong>
+                <strong>
+                  {result.message || "Attendance Marked Successfully"}
+                </strong>
                 <table className={styles.resultTable}>
                   <tbody>
                     <tr>
                       <td>👤 Name</td>
-                      <td><strong>{result.employee_name}</strong></td>
+                      <td>
+                        <strong>{result.employee_name}</strong>
+                      </td>
                     </tr>
                     <tr>
                       <td>🪪 LMS ID</td>
-                      <td><strong>{result.lms_id || result.employee_id}</strong></td>
+                      <td>
+                        <strong>{result.lms_id || result.employee_id}</strong>
+                      </td>
                     </tr>
                     {result.similarity != null && (
                       <tr>
                         <td>📊 Similarity</td>
-                        <td><strong>{(result.similarity * 100).toFixed(1)}%</strong></td>
+                        <td>
+                          <strong>
+                            {(result.similarity * 100).toFixed(1)}%
+                          </strong>
+                        </td>
                       </tr>
                     )}
                   </tbody>
@@ -249,7 +285,9 @@ function AttendanceVerifier() {
               </div>
             </>
           )}
-          <button className={styles.retryBtn} onClick={handleRetry}>Try Again</button>
+          <button className={styles.retryBtn} onClick={handleRetry}>
+            Try Again
+          </button>
         </div>
       )}
     </div>
@@ -363,7 +401,7 @@ function DealerDashboard({ setUser }) {
             <h2>Verify Attendance</h2>
           </div>
 
-          <StatusBanner message={status} onDismiss={() => setStatus('')} />
+          <StatusBanner message={status} onDismiss={() => setStatus("")} />
 
           <AttendanceVerifier />
           {!scanMethod ? (

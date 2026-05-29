@@ -1,24 +1,25 @@
 // src/components/SuperDashboard.jsx
-import React, { useState, useEffect } from 'react';
-import { EmployeeTable } from './EmployeeTable';
-import { RegisterEmployeeForm } from './RegisterEmployeeForm';
-import { FaceUpdateModal } from './FaceUpdateModal';
-import StatusBanner from './common/StatusBanner';
-import Spinner from './common/Spinner';
-import { useEmployees } from '../hooks/useEmployees';
-import api, { clearAuth, extractError } from '../api';
-import styles from './SuperDashboard.module.css';
-import AttendanceDashboard from './AttendanceDashboard';
+import React, { useState, useEffect } from "react";
+import { EmployeeTable } from "./EmployeeTable";
+import { RegisterEmployeeForm } from "./RegisterEmployeeForm";
+import { FaceUpdateModal } from "./FaceUpdateModal";
+import StatusBanner from "./common/StatusBanner";
+import Spinner from "./common/Spinner";
+import { useEmployees } from "../hooks/useEmployees";
+import api, { clearAuth, extractError } from "../api";
+import styles from "./SuperDashboard.module.css";
+import AttendanceDashboard from "./AttendanceDashboard";
+import PermissionPanel from "./PermissionPanel";
 
 /* ─────────────────────────────────────────────
    Helper: safely stringify an error for display
 ───────────────────────────────────────────── */
 function safeErrorMsg(err) {
-  if (!err) return 'Unknown error';
-  if (typeof err === 'string') return err;
-  if (typeof err === 'object') {
+  if (!err) return "Unknown error";
+  if (typeof err === "string") return err;
+  if (typeof err === "object") {
     if (Array.isArray(err)) {
-      return err.map((e) => e?.msg || JSON.stringify(e)).join(', ');
+      return err.map((e) => e?.msg || JSON.stringify(e)).join(", ");
     }
     return err.message || err.detail || JSON.stringify(err);
   }
@@ -30,21 +31,6 @@ function safeErrorMsg(err) {
 ───────────────────────────────────────────── */
 function SuperDashboard({ setUser }) {
   const {
-<<<<<<< HEAD
-    employees, loading, error, setError,
-    fetchEmployees, updateEmployeeName, deleteEmployee,
-  } = useEmployees();
-
-  const [users, setUsers]                 = useState([]);
-  const [userMsg, setUserMsg]             = useState('');
-  const [showAddForm, setShowAddForm]     = useState(false);
-  const [updateFaceFor, setUpdateFaceFor] = useState(null);
-  const [searchLmsId, setSearchLmsId]     = useState('');
-  const [searchResult, setSearchResult]   = useState(null);
-  const [newUsername, setNewUsername]     = useState('');
-  const [newPassword, setNewPassword]     = useState('');
-  const [newRole, setNewRole]             = useState('dealer');
-=======
     employees,
     loading,
     error,
@@ -53,6 +39,7 @@ function SuperDashboard({ setUser }) {
     updateEmployeeName,
     deleteEmployee,
   } = useEmployees();
+
   const [users, setUsers] = useState([]);
   const [userMsg, setUserMsg] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -66,7 +53,6 @@ function SuperDashboard({ setUser }) {
   const [canDeleteEmployee, setCanDeleteEmployee] = useState(false);
   const [canViewLogs, setCanViewLogs] = useState(true);
   const [canRegisterDevices, setCanRegisterDevices] = useState(false);
->>>>>>> origin/harshal
 
   useEffect(() => {
     fetchEmployees();
@@ -79,11 +65,7 @@ function SuperDashboard({ setUser }) {
 
   const fetchUsers = async () => {
     try {
-<<<<<<< HEAD
-      const res = await api.get('/admin/users');
-=======
       const res = await api.get("/admin/users");
->>>>>>> origin/harshal
       setUsers(res.data);
     } catch (err) {
       setUserMsg(`❌ Failed to load users: ${extractError(err)}`);
@@ -102,36 +84,16 @@ function SuperDashboard({ setUser }) {
   };
 
   const handleUpdateFace = async (empId, formData) => {
-<<<<<<< HEAD
-    await api.put(`/employees/${empId}/face`, formData);
-    setUserMsg('✅ Face updated');
-=======
     try {
       await api.put(`/employees/${empId}/face`, formData);
       setUserMsg("✅ Face updated");
     } catch (err) {
       setUserMsg(`❌ Update failed: ${extractError(err)}`);
     }
->>>>>>> origin/harshal
   };
 
   const handleCreateUser = async () => {
     if (!newUsername.trim() || !newPassword.trim()) {
-<<<<<<< HEAD
-      setUserMsg('❌ Username and password required');
-      return;
-    }
-    const fd = new FormData();
-    fd.append('username', newUsername.trim());
-    fd.append('password', newPassword);
-    fd.append('role', newRole);
-    try {
-      await api.post('/admin/users', fd);
-      setUserMsg(`✅ User "${newUsername}" created`);
-      setNewUsername('');
-      setNewPassword('');
-      setNewRole('dealer');
-=======
       setUserMsg("❌ Username and password required");
       return;
     }
@@ -153,7 +115,6 @@ function SuperDashboard({ setUser }) {
       setCanDeleteEmployee(false);
       setCanViewLogs(true);
       setCanRegisterDevices(false);
->>>>>>> origin/harshal
       fetchUsers();
     } catch (err) {
       setUserMsg(`❌ Create failed: ${extractError(err)}`);
@@ -219,7 +180,6 @@ function SuperDashboard({ setUser }) {
   return (
     <div className={styles.dashboard}>
       <div className={styles.container}>
-
         {/* ── Header ── */}
         <div className={styles.header}>
           <div>
@@ -241,24 +201,43 @@ function SuperDashboard({ setUser }) {
               type="text"
               value={searchLmsId}
               onChange={(e) => setSearchLmsId(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               className={styles.input}
               placeholder="Enter LMS ID…"
             />
-            <button onClick={handleSearch} className={styles.primaryBtn}>Search</button>
+            <button onClick={handleSearch} className={styles.primaryBtn}>
+              Search
+            </button>
           </div>
           {searchResult && (
             <div className={styles.resultBox}>
               {searchResult.error ? (
-                <p className={styles.errorText}>❌ {safeErrorMsg(searchResult.error)}</p>
+                <p className={styles.errorText}>
+                  ❌ {safeErrorMsg(searchResult.error)}
+                </p>
               ) : (
                 <table className={styles.infoTable}>
                   <tbody>
-                    <tr><th>LMS ID</th><td>{searchLmsId}</td></tr>
-                    <tr><th>Name</th><td>{searchResult.name}</td></tr>
-                    <tr><th>Registered</th><td>{searchResult.exists ? '✅ Yes' : '❌ No'}</td></tr>
-                    <tr><th>Attended</th><td>{searchResult.verified ? '✅ Yes' : '❌ No'}</td></tr>
-                    <tr><th>Last Verification</th><td>{searchResult.timestamp || 'Never'}</td></tr>
+                    <tr>
+                      <th>LMS ID</th>
+                      <td>{searchLmsId}</td>
+                    </tr>
+                    <tr>
+                      <th>Name</th>
+                      <td>{searchResult.name}</td>
+                    </tr>
+                    <tr>
+                      <th>Registered</th>
+                      <td>{searchResult.exists ? "✅ Yes" : "❌ No"}</td>
+                    </tr>
+                    <tr>
+                      <th>Attended</th>
+                      <td>{searchResult.verified ? "✅ Yes" : "❌ No"}</td>
+                    </tr>
+                    <tr>
+                      <th>Last Verification</th>
+                      <td>{searchResult.timestamp || "Never"}</td>
+                    </tr>
                   </tbody>
                 </table>
               )}
@@ -270,13 +249,18 @@ function SuperDashboard({ setUser }) {
         <div className={styles.card}>
           <div className={styles.flexBetween}>
             <h3 className={styles.cardTitle}>📋 Employee Records</h3>
-            <button onClick={() => setShowAddForm(true)} className={styles.addBtn}>
+            <button
+              onClick={() => setShowAddForm(true)}
+              className={styles.addBtn}
+            >
               ➕ Add New Employee
             </button>
           </div>
-          <StatusBanner message={userMsg} onDismiss={() => setUserMsg('')} />
+          <StatusBanner message={userMsg} onDismiss={() => setUserMsg("")} />
           {loading ? (
-            <div className={styles.loadingRow}><Spinner /> Loading…</div>
+            <div className={styles.loadingRow}>
+              <Spinner /> Loading…
+            </div>
           ) : (
             <EmployeeTable
               employees={employees}
@@ -481,8 +465,14 @@ function SuperDashboard({ setUser }) {
 
       {/* ── Modals ── */}
       {showAddForm && (
-        <div className={styles.modalOverlay} onClick={() => setShowAddForm(false)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+        <div
+          className={styles.modalOverlay}
+          onClick={() => setShowAddForm(false)}
+        >
+          <div
+            className={styles.modalCard}
+            onClick={(e) => e.stopPropagation()}
+          >
             <RegisterEmployeeForm
               onRegister={handleRegister}
               onCancel={() => setShowAddForm(false)}

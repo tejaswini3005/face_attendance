@@ -1,39 +1,54 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import text
+from sqlalchemy import select
 from ..database import get_db
 from ..auth import require_role, get_current_user
+from ..models import DealerPermission
 
 router = APIRouter()
 
-ALL_PERMISSIONS = [
-    "add_employee",
-    "delete_employee",
-    "update_face_id",
-    "modify_attendance",
-    "access_reports",
-    "admin_controls",
-]
+PERMISSION_MAP = {
+    "can_add_employee":      "add_employee",
+    "can_delete_employee":   "delete_employee",
+    "can_update_face_id":    "update_face_id",
+    "can_modify_attendance": "modify_attendance",
+    "can_view_all_logs":     "access_reports",
+    "can_register_devices":  "admin_controls",
+}
+
+ALL_PERMISSIONS = list(PERMISSION_MAP.values())
+
+
+def dp_to_list(dp: DealerPermission) -> list[str]:
+    return [perm_name for col, perm_name in PERMISSION_MAP.items() if getattr(dp, col, False)]
+
+
+async def get_or_create_dp(dealer_id: str, db: AsyncSession) -> DealerPermission:
+    result = await db.execute(
+        select(DealerPermission).where(DealerPermission.dealer_id == dealer_id)
+    )
+    dp = result.scalar_one_or_none()
+    if not dp:
+        dp = DealerPermission(dealer_id=dealer_id)
+        db.add(dp)
+        await db.commit()
+        await db.refresh(dp)
+    return dp
+
 
 @router.get("/permissions/all")
 async def get_all_permissions(_=Depends(require_role("super"))):
     return {"permissions": ALL_PERMISSIONS}
 
 
-
-@router.get("/permissions/{user_id}")
+@router.get("/permissions/{dealer_id}")
 async def get_user_permissions(
-    user_id: int,
+    dealer_id: str,
     db: AsyncSession = Depends(get_db),
-    _ = Depends(require_role("super"))
+    _=Depends(require_role("super"))
 ):
-    result = await db.execute(
-        text("SELECT permission FROM permissions WHERE user_id = :uid"),
-        {"uid": user_id}
-    )
-    perms = [row[0] for row in result.fetchall()]
-    return {"user_id": user_id, "permissions": perms}
-
+    dp = await get_or_create_dp(dealer_id, db)
+    return {"user_id": dealer_id, "permissions": dp_to_list(dp)}
 
 
 @router.get("/my-permissions")
@@ -43,48 +58,37 @@ async def get_my_permissions(
 ):
     if user["role"] == "super":
         return {"permissions": ALL_PERMISSIONS}
-    result = await db.execute(
-        text("SELECT permission FROM permissions WHERE user_id = :uid"),
-        {"uid": user["id"]}
-    )
-    perms = [row[0] for row in result.fetchall()]
-    return {"permissions": perms}
+    dp = await get_or_create_dp(user["id"], db)
+    return {"permissions": dp_to_list(dp)}
 
 
-
-
-@router.post("/permissions/{user_id}/grant")
+@router.post("/permissions/{dealer_id}/grant")
 async def grant_permission(
-    user_id: int,
+    dealer_id: str,
     permission: str,
     db: AsyncSession = Depends(get_db),
-    _ = Depends(require_role("super"))
+    _=Depends(require_role("super"))
 ):
     if permission not in ALL_PERMISSIONS:
-        raise HTTPException(400, f"Invalid permission: {permission}")
-    try:
-        await db.execute(
-            text("INSERT INTO permissions (user_id, permission) VALUES (:uid, :perm) ON CONFLICT DO NOTHING"),
-            {"uid": user_id, "perm": permission}
-        )
-        await db.commit()
-        return {"message": f"Permission '{permission}' granted to user {user_id}"}
-    except Exception as e:
-        await db.rollback()
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, f"Invalid permission: {permission}. Valid: {ALL_PERMISSIONS}")
+    col = next(col for col, name in PERMISSION_MAP.items() if name == permission)
+    dp = await get_or_create_dp(dealer_id, db)
+    setattr(dp, col, True)
+    await db.commit()
+    return {"message": f"Permission '{permission}' granted to dealer {dealer_id}"}
 
 
-
-@router.delete("/permissions/{user_id}/revoke")
+@router.delete("/permissions/{dealer_id}/revoke")
 async def revoke_permission(
-    user_id: int,
+    dealer_id: str,
     permission: str,
     db: AsyncSession = Depends(get_db),
-    _ = Depends(require_role("super"))
+    _=Depends(require_role("super"))
 ):
-    await db.execute(
-        text("DELETE FROM permissions WHERE user_id = :uid AND permission = :perm"),
-        {"uid": user_id, "perm": permission}
-    )
+    if permission not in ALL_PERMISSIONS:
+        raise HTTPException(400, f"Invalid permission: {permission}. Valid: {ALL_PERMISSIONS}")
+    col = next(col for col, name in PERMISSION_MAP.items() if name == permission)
+    dp = await get_or_create_dp(dealer_id, db)
+    setattr(dp, col, False)
     await db.commit()
-    return {"message": f"Permission '{permission}' revoked from user {user_id}"}
+    return {"message": f"Permission '{permission}' revoked from dealer {dealer_id}"}

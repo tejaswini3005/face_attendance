@@ -1,26 +1,37 @@
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from pydantic import BaseModel
+import base64
 import numpy as np
 import cv2
 import uuid
 import time
-from typing import Optional
+from typing import Optional, List
 
-from ..services.attendance import find_employee_by_embedding, log_attendance
+from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks
+from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks_with_origin
+from ..services.attendance import (
+    verify_employee_face,
+    identify_employee_face,
+    log_attendance,
+    fetch_logs,
+    fetch_logs_for_employee,
+)
+from ..services.vector_db import vector_db
 
 router = APIRouter()
 
 
-
-
-
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
 
 class VerifyRequest(BaseModel):
     employee_id: Optional[str] = None
-    image: Optional[str] = None       # Single image (backward compatibility)
-    images: Optional[List[str]] = None  # Multiple images (3 recommended)
+    image: Optional[str] = None         # Single base64 image (backward compat)
+    images: Optional[List[str]] = None  # Multiple base64 images (3 recommended)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -76,24 +87,31 @@ def _check_image_quality(img, debug_id=""):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
     brightness = np.mean(gray)
-    if brightness < 10:
+    if brightness < 40:
         print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
         return False, "Image too dark. Please ensure adequate lighting."
     if brightness > 220:
         print(f"[QUALITY:{debug_id}] Too bright (brightness={brightness:.0f})")
         return False, "Image too bright. Please adjust lighting."
-    
-    # Check blur using Laplacian variance (higher = sharper)
-    laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if laplacian_var < 40:  # Threshold for blur detection
-        print(f"[QUALITY:{debug_id}] Rejected: Image too blurry (sharpness={laplacian_var:.1f})")
+
+    sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
+    if sharpness < 40:
+        print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
 
     print(f"[QUALITY:{debug_id}] OK (brightness={brightness:.0f}, sharpness={sharpness:.1f})")
     return True, None
 
 
-def _decode_upload(contents: bytes, debug_id=""):
+def _decode_base64_image(b64_data: str) -> np.ndarray:
+    """Decode base64 image string to numpy array."""
+    b64 = b64_data.split(',')[1] if ',' in b64_data else b64_data
+    image_bytes = base64.b64decode(b64)
+    nparr = np.frombuffer(image_bytes, np.uint8)
+    return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+
+
+def _decode_upload(contents: bytes, debug_id="") -> np.ndarray:
     """Decode raw uploaded bytes into a numpy BGR image."""
     nparr = np.frombuffer(contents, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
@@ -128,10 +146,8 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
             return None, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
 
         crop_origin = np.array([x1, y1], dtype=np.float32)
-        face_crop_selected = face_crop
-
         keypoints_rel = kpts_abs - crop_origin
-        embedding = recognizer.get_embedding(face_crop_selected, keypoints_rel, debug_id=debug_id)
+        embedding = recognizer.get_embedding(face_crop, keypoints_rel, debug_id=debug_id)
         return embedding, True, None
 
     except Exception as e:
@@ -139,80 +155,97 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
 
 
 # ---------------------------------------------------------------------------
-# Routes
+# Route 1 — JSON / base64  (main branch)
+# POST /verify
+# Body: { employee_id?, image?, images? }
 # ---------------------------------------------------------------------------
 
 @router.post("/verify")
-async def verify(
-    employee_id: str = Form(...),
-    file: UploadFile = File(...),
-):
-    """
-    Mode 1 — LMS ID + Face.
-    Frontend sends: FormData { employee_id, file (binary JPEG) }
-    """
+async def verify(request: VerifyRequest, req: Request = None):
     t0 = time.perf_counter()
-    debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[VERIFY:{debug_id}] ── START (employee_id={employee_id}) ──")
+    debug_id = str(uuid.uuid4())[:8] if settings.DEBUG else "dbg"
+    print(f"\n[VERIFY:{debug_id}] ── START ──────────────────────────────")
 
-    # 1. Decode image
-    contents = await file.read()
-    img = _decode_upload(contents, debug_id)
-    if img is None:
-        raise HTTPException(400, detail={
-            "code": "DECODE_FAILED",
-            "message": "Could not decode uploaded image."
-        })
-
-    # 2. Size sanity check
-    h, w = img.shape[:2]
-    if h < 100 or w < 100:
-        raise HTTPException(400, detail={
-            "code": "IMAGE_TOO_SMALL",
-            "message": f"Image too small ({w}x{h}). Minimum 100x100 required."
-        })
-
-    print(f"[VERIFY:{debug_id}] YOLO bbox={bbox}, score={detection['score']:.3f}, area_ratio={face_area/image_area:.2f}")
-
-    # ── 3. Aligned crop (MediaPipe) ────────────────────────────────────────
-    landmarks = get_face_landmarks(img)
-    if landmarks is not None:
-        _mp_crop = crop_face_with_landmarks(img, landmarks)
-        face_crop_spoof = _mp_crop if _mp_crop is not None else raw_face_crop
-        print(f"[VERIFY:{debug_id}] MediaPipe crop OK")
+    # Collect images to process
+    images_to_process = []
+    if request.images and len(request.images) > 0:
+        print(f"[VERIFY:{debug_id}] Multi-image mode ({len(request.images)} images)")
+        if len(request.images) < 2:
+            raise HTTPException(400, detail={
+                "code": "INSUFFICIENT_IMAGES",
+                "message": "Please provide at least 2 images for multi-image verification."
+            })
+        images_to_process = request.images[:5]
+    elif request.image:
+        print(f"[VERIFY:{debug_id}] Single image mode")
+        images_to_process = [request.image]
     else:
-        face_crop_spoof = raw_face_crop
-        print(f"[VERIFY:{debug_id}] MediaPipe fallback → YOLO crop")
+        raise HTTPException(400, detail={
+            "code": "NO_IMAGE",
+            "message": "Please provide 'image' (single base64) or 'images' (list of base64)."
+        })
 
-    # ── 4. Anti-spoof ──────────────────────────────────────────────────────
-    # --- FIXED: Passed the required bbox argument to verify_real_face ---
-    is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
-    if not is_real:
-        print(f"[VERIFY:{debug_id}] SPOOF REJECTED: {spoof_details}")
-        _spoof_error(spoof_details)
+    # ── 1. Decode + extract embeddings ────────────────────────────────────
+    embeddings = []
+    for idx, b64_img in enumerate(images_to_process):
+        sub_id = f"{debug_id}_img{idx + 1}"
+        try:
+            img = _decode_base64_image(b64_img)
+            if img is None:
+                print(f"[{sub_id}] Decode failed"); continue
 
-    print(f"[VERIFY:{debug_id}] Liveness OK — final={spoof_details.get('final', '?')}")
+            h, w = img.shape[:2]
+            if h < 100 or w < 100:
+                print(f"[{sub_id}] Too small ({w}x{h})"); continue
 
-    # ── 5. Embedding ───────────────────────────────────────────────────────
-    keypoints_rel = keypoints_abs - np.array([[x1, y1]])
-    try:
-        embedding = recognizer.get_embedding(raw_face_crop, keypoints_rel, debug_id=debug_id)
-    except Exception as e:
-        raise HTTPException(500, detail={"code": "EMBEDDING_ERROR", "message": f"Feature extraction failed: {e}"})
+            quality_ok, quality_msg = _check_image_quality(img, sub_id)
+            if not quality_ok:
+                print(f"[{sub_id}] Quality failed: {quality_msg}"); continue
 
-    # ── 6. Search ──────────────────────────────────────────────────────────
-    employee = await find_employee_by_embedding(embedding)
-    if not employee:
+            embedding, success, error_msg = _extract_embedding_single(img, sub_id)
+            if success and embedding is not None:
+                embeddings.append(embedding)
+                print(f"[{sub_id}] ✅ Embedding extracted")
+            else:
+                print(f"[{sub_id}] ❌ {error_msg}")
+        except Exception as e:
+            print(f"[{sub_id}] Exception: {e}")
+
+    if not embeddings:
+        raise HTTPException(400, detail={
+            "code": "NO_VALID_FACES",
+            "message": f"No valid faces found in {len(images_to_process)} image(s). Please try again."
+        })
+
+    print(f"[VERIFY:{debug_id}] Extracted {len(embeddings)} embedding(s)")
+
+    # ── 2. Average embeddings ──────────────────────────────────────────────
+    final_embedding = np.mean(np.array(embeddings, dtype=np.float32), axis=0)
+    final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
+
+    # ── 3. Threshold (stricter for single image) ───────────────────────────
+    match_threshold = settings.MATCH_THRESHOLD
+    if len(embeddings) == 1:
+        match_threshold += 0.02
+    print(f"[VERIFY:{debug_id}] Threshold={match_threshold:.2f}")
+
+    # ── 4. 1:1 or 1:N ─────────────────────────────────────────────────────
+    if request.employee_id:
+        print(f"[VERIFY:{debug_id}] 1:1 for ID={request.employee_id}")
+        employee = await verify_employee_face(
+            request.employee_id, final_embedding, threshold=match_threshold
+        )
+    else:
+        print(f"[VERIFY:{debug_id}] 1:N search")
+        employee = await identify_employee_face(final_embedding, threshold=match_threshold)
+
+    if not employee or not employee.get("verified"):
         raise HTTPException(404, detail={
             "code": "FACE_NOT_RECOGNIZED",
-            "message": "Face not recognized. Please register first or try again in better lighting.",
+            "message": "Face does not match any registered employee or falls below similarity threshold.",
         })
 
-    elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ Matched {employee['employee_id']} ({employee['name']}) "
-          f"dist={employee['distance']:.4f} in {elapsed}ms")
-
-    # ── 7. Log ─────────────────────────────────────────────────────────────
+    # ── 5. Log attendance ──────────────────────────────────────────────────
     await log_attendance(employee["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
@@ -220,58 +253,50 @@ async def verify(
           f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
     return {
-        "status":        "success",
-        "employee_id":   employee["employee_id"],
-        "employee_name": employee["name"],          
-        "lms_id":        employee["employee_id"],   
-        "similarity":    round(employee.get("similarity", 0.0), 4),
-        "message":       "Attendance marked successfully",
-        "processing_ms": elapsed,
+        "status":           "success",
+        "employee_id":      employee["employee_id"],
+        "name":             employee["name"],
+        "similarity":       round(employee.get("similarity", 0.0), 4),
+        "distance":         round(employee.get("distance", 0.0), 4),
+        "processing_ms":    elapsed,
+        "images_processed": len(embeddings),
     }
 
 
+# ---------------------------------------------------------------------------
+# Route 2 — Auto vector search, no ID needed  (from frontend branch)
+# POST /auto-search
+# Body: FormData { file }
+# ---------------------------------------------------------------------------
+
 @router.post("/auto-search")
 async def auto_search_attendance(file: UploadFile = File(...)):
-    """
-    Mode 2 — Auto Vector Search. No LMS ID needed.
-    Frontend sends: FormData { file (binary JPEG) }
-    Searches all stored embeddings; marks attendance if similarity >= 90%.
-    """
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8]
     print(f"\n[AUTO-SEARCH:{debug_id}] ── START ──")
 
-    # 1. Decode image
     contents = await file.read()
     img = _decode_upload(contents, debug_id)
     if img is None:
-        raise HTTPException(400, detail={
-            "code": "DECODE_FAILED",
-            "message": "Could not decode uploaded image."
-        })
+        raise HTTPException(400, detail={"code": "DECODE_FAILED", "message": "Could not decode uploaded image."})
 
-    # 2. Size sanity check
     h, w = img.shape[:2]
     if h < 100 or w < 100:
         raise HTTPException(400, detail={
             "code": "IMAGE_TOO_SMALL",
-            "message": f"Image too small ({w}x{h}). Minimum 100x100 required."
+            "message": f"Image too small ({w}x{h}). Minimum 100x100."
         })
 
-    # 3. Quality check
     quality_ok, quality_msg = _check_image_quality(img, debug_id)
     if not quality_ok:
         raise HTTPException(400, detail={"code": "QUALITY_FAILED", "message": quality_msg})
 
-    # 4. Extract embedding
     embedding, success, error_msg = _extract_embedding_single(img, debug_id)
     if not success or embedding is None:
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
-    # 5. Normalize
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
 
-    # 6. Vector DB search (threshold = 0.90)
     result = await vector_db.search(embedding, threshold=0.90)
     if result is None:
         raise HTTPException(404, detail={
@@ -279,18 +304,17 @@ async def auto_search_attendance(file: UploadFile = File(...)):
             "message": "No matching employee found. Similarity below 90% threshold."
         })
 
-    # 7. Log attendance
     await log_attendance(result["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[AUTO-SEARCH:{debug_id}] ✅ Matched {result['employee_id']} ({result['name']}) "
+    print(f"[AUTO-SEARCH:{debug_id}] ✅ {result['employee_id']} ({result['name']}) "
           f"sim={result['score']:.4f} in {elapsed}ms")
 
     return {
         "status":        "success",
         "employee_id":   result["employee_id"],
-        "employee_name": result["name"],         
-        "lms_id":        result["employee_id"],  
+        "employee_name": result["name"],
+        "lms_id":        result["employee_id"],
         "similarity":    round(result["score"], 4),
         "message":       "Attendance marked via auto face search",
         "processing_ms": elapsed,
@@ -303,13 +327,11 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 
 @router.get("/logs")
 async def get_attendance_logs():
-    from ..services.attendance import fetch_logs
     return await fetch_logs()
 
 
 @router.get("/logs/{employee_id}")
 async def get_employee_logs(employee_id: str):
-    from ..services.attendance import fetch_logs_for_employee
     logs = await fetch_logs_for_employee(employee_id)
     if logs is None:
         raise HTTPException(404, detail={

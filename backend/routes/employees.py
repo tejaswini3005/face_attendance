@@ -170,7 +170,7 @@ def _decode_image(contents: bytes) -> np.ndarray:
 async def register(
     employee_id: str = Form(...),
     name: str = Form(...),
-    file: UploadFile = File(...),
+    files: List[UploadFile] = File(...),   # changed: plural 'files'
     user=Depends(get_current_user),
 ):
     employee_id = employee_id.strip()
@@ -187,31 +187,40 @@ async def register(
     if await employee_exists(employee_id):
         raise HTTPException(400, f"Employee with ID {employee_id} already exists")
 
-    img = _decode_image(await file.read())
-    if debug_id:
-        os.makedirs("/tmp/face_debug",exist_ok=True)
-        raw_path = f"/tmp/face_debug/register_raw_{debug_id}.jpg"
-        cv2.imwrite(raw_path,img)
-        print(f"[REG : {debug_id}] Raw image saved to {raw_path}")
-        print(f"[VERIFY:{debug_id}] Image min/max pixel: {img.min()}/{img.max()}")
-    
-    embedding = _extract_embedding(img, debug_id, check_liveness=True)
-    
+    # Extract embeddings from all uploaded images and average them
+    embeddings_list = []
+    failed = 0
+    for file in files:
+        try:
+            img = _decode_image(await file.read())
+            emb = _extract_embedding(img, debug_id, check_liveness=True)
+            embeddings_list.append(emb)
+        except HTTPException:
+            failed += 1
+
+    if not embeddings_list:
+        raise HTTPException(400, f"No valid, live faces found in {failed} uploaded image(s)")
+
+    # Average embeddings for a more robust registration
+    summed = np.sum(embeddings_list, axis=0)
+    embedding = (summed / np.linalg.norm(summed)).tolist()
+
     existing_employee = await find_employee_by_embedding(embedding)
     if existing_employee:
         ex_id = existing_employee["employee_id"]
         ex_name = existing_employee["name"]
-        print(f"[REJECT REGISTRATION] Face already belongs to {ex_name} ({ex_id})")
         raise HTTPException(
-            status_code=400,
-            detail=f"Registration denied. This face is already registered to {ex_name} (ID: {ex_id})."
+            400,
+            f"Registration denied. This face is already registered to {ex_name} (ID: {ex_id})."
         )
 
     await register_employee(employee_id, name, embedding)
-
     print(f"[DEBUG REG] Registration successful for {employee_id}")
-    return {"message": "Employee registered successfully", "employee_id": employee_id}
-
+    return {
+        "message": "Employee registered successfully",
+        "employee_id": employee_id,
+        "photos_used": len(embeddings_list),
+    }
 
 # ---------------------------------------------------------------------------
 # GET /employees  — list all employees (any authenticated user)
