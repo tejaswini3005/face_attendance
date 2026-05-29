@@ -131,10 +131,10 @@ const FacePrefilter = ({ onCaptureReady }) => {
         setCaptureCount(newCount);
 
         if (newCount === 1) {
-          setStatus('✅ Image 1/2 captured! Now tilt or turn your face slightly');
+          setStatus(' Image 1/2 captured! Now tilt or turn your face slightly');
           setCaptureEnabled(true);
         } else if (newCount === 2) {
-          setStatus('✅ All 2 images captured! Processing...');
+          setStatus(' All 2 images captured! Processing...');
           setCaptureEnabled(false);
           setTimeout(() => onCaptureReady(newCaptures), 500);
         }
