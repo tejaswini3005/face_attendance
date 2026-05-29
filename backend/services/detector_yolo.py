@@ -8,7 +8,7 @@ class YOLOv12FaceDetector:
     def __init__(self):
         # Explicit absolute path alignment to local models folder
         backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        model_path = os.path.join(backend_dir, "models", "yolov12n-face.onnx")
+        model_path = os.path.join(backend_dir, "models", "yolov12l-face.onnx")
         print(f"[DEBUG] Loading YOLO ONNX model from: {model_path}")
 
         # Optimize for low-resource cloud CPUs (prevents thread-pool thrashing)
