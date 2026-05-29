@@ -1,29 +1,25 @@
 // src/components/DealerDashboard.jsx
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import FacePrefilter from './FacePrefilter';
-import { EmployeeTable } from './EmployeeTable';
-import { RegisterEmployeeForm } from './RegisterEmployeeForm';
-import StatusBanner from './common/StatusBanner';
-import Spinner from './common/Spinner';
-import { useEmployees } from '../hooks/useEmployees';
-import api, { clearAuth, extractError } from '../api';
-import styles from './DealerDashboard.module.css';
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { EmployeeTable } from "./EmployeeTable";
+import { RegisterEmployeeForm } from "./RegisterEmployeeForm";
+import StatusBanner from "./common/StatusBanner";
+import Spinner from "./common/Spinner";
+import { useEmployees } from "../hooks/useEmployees";
+import api, { clearAuth, extractError } from "../api";
+import styles from "./DealerDashboard.module.css";
 
 /* ─────────────────────────────────────────────
    Verification Mode Constants
 ───────────────────────────────────────────── */
-const MODE_LMS  = 'lms';
-const MODE_AUTO = 'auto';
+const MODE_LMS = "lms";
+const MODE_AUTO = "auto";
 
-/* ─────────────────────────────────────────────
-   Helper: safely stringify an error for display
-───────────────────────────────────────────── */
 function safeErrorMsg(err) {
-  if (!err) return 'Unknown error';
-  if (typeof err === 'string') return err;
-  if (typeof err === 'object') {
+  if (!err) return "Unknown error";
+  if (typeof err === "string") return err;
+  if (typeof err === "object") {
     if (Array.isArray(err)) {
-      return err.map((e) => e?.msg || JSON.stringify(e)).join(', ');
+      return err.map((e) => e?.msg || JSON.stringify(e)).join(", ");
     }
     return err.message || err.detail || JSON.stringify(err);
   }
@@ -31,26 +27,24 @@ function safeErrorMsg(err) {
 }
 
 /* ─────────────────────────────────────────────
-   AttendanceVerifier – self-contained sub-component
-   Handles both LMS-ID mode and Auto-Search mode
+   AttendanceVerifier
 ───────────────────────────────────────────── */
 function AttendanceVerifier() {
-  const [mode, setMode]               = useState(MODE_LMS);
-  const [lmsInput, setLmsInput]       = useState('');
+  const [mode, setMode] = useState(MODE_LMS);
+  const [lmsInput, setLmsInput] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
-  const [capturing, setCapturing]     = useState(false);
-  const [result, setResult]           = useState(null);
-  const [camError, setCamError]       = useState('');
-  const videoRef  = useRef(null);
+  const [capturing, setCapturing] = useState(false);
+  const [result, setResult] = useState(null);
+  const [camError, setCamError] = useState("");
+  const videoRef = useRef(null);
   const streamRef = useRef(null);
 
-  /* ── Camera helpers ── */
   const startCamera = useCallback(async () => {
-    setCamError('');
+    setCamError("");
     setResult(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
       });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -61,7 +55,7 @@ function AttendanceVerifier() {
       }
       setCameraActive(true);
     } catch {
-      setCamError('Camera access denied or unavailable.');
+      setCamError("Camera access denied or unavailable.");
     }
   }, []);
 
@@ -71,58 +65,56 @@ function AttendanceVerifier() {
     setCameraActive(false);
   }, []);
 
-  /* Switch mode — stop camera, reset state */
   const switchMode = (newMode) => {
     stopCamera();
     setResult(null);
-    setLmsInput('');
-    setCamError('');
+    setLmsInput("");
+    setCamError("");
     setMode(newMode);
     if (newMode === MODE_AUTO) {
       setTimeout(() => startCamera(), 100);
     }
   };
 
-  /* Cleanup on unmount */
   useEffect(() => () => stopCamera(), [stopCamera]);
 
-  /* ── Capture & verify ── */
   const captureAndVerify = async () => {
     if (!videoRef.current) return;
-
-    await new Promise((resolve) => setTimeout(resolve, 400));
-
+    await new Promise((resolve) => setTimeout(resolve, 1500));
     setCapturing(true);
     setResult(null);
 
-    const video  = videoRef.current;
-    const canvas = document.createElement('canvas');
-    canvas.width  = video.videoWidth  || 640;
+    const video = videoRef.current;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 640;
     canvas.height = video.videoHeight || 480;
-    canvas.getContext('2d').drawImage(video, 0, 0);
+    canvas.getContext("2d").drawImage(video, 0, 0);
 
-    canvas.toBlob(async (blob) => {
-      const fd = new FormData();
-      fd.append('file', blob, 'capture.jpg');
-
-      try {
-        let res;
-        if (mode === MODE_LMS) {
-          fd.append('employee_id', lmsInput.trim());
-          res = await api.post('/attendance/verify', fd);
-        } else {
-          res = await api.post('/attendance/auto-search', fd);
-        }
-        stopCamera();
-        setResult({ success: true, ...res.data });
-      } catch (err) {
-        const detail = err?.response?.data?.detail;
-        const msg    = safeErrorMsg(detail) || err?.message || 'Verification failed';
-        setResult({ error: msg });
-      } finally {
-        setCapturing(false);
+    try {
+      let res;
+      if (mode === MODE_LMS) {
+        const b64 = canvas.toDataURL("image/jpeg", 0.95);
+        res = await api.post("/attendance/verify", {
+          employee_id: lmsInput.trim(),
+          image: b64,
+        });
+      } else {
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.95)
+        );
+        const fd = new FormData();
+        fd.append("file", blob, "capture.jpg");
+        res = await api.post("/attendance/auto-search", fd);
       }
-    }, 'image/jpeg', 0.95);
+      stopCamera();
+      setResult({ success: true, ...res.data });
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      const msg = safeErrorMsg(detail) || err?.message || "Verification failed";
+      setResult({ error: msg });
+    } finally {
+      setCapturing(false);
+    }
   };
 
   const handleRetry = () => {
@@ -134,11 +126,10 @@ function AttendanceVerifier() {
 
   return (
     <div className={styles.verifySection}>
-
-      {/* ── Mode Toggle ── */}
+      {/* Mode Toggle */}
       <div className={styles.modeToggle}>
         <button
-          className={`${styles.modeBtn} ${mode === MODE_LMS ? styles.modeBtnActive : ''}`}
+          className={`${styles.modeBtn} ${mode === MODE_LMS ? styles.modeBtnActive : ""}`}
           onClick={() => switchMode(MODE_LMS)}
         >
           <span className={styles.modeBtnIcon}>🪪</span>
@@ -148,7 +139,7 @@ function AttendanceVerifier() {
           </span>
         </button>
         <button
-          className={`${styles.modeBtn} ${mode === MODE_AUTO ? styles.modeBtnActive : ''}`}
+          className={`${styles.modeBtn} ${mode === MODE_AUTO ? styles.modeBtnActive : ""}`}
           onClick={() => switchMode(MODE_AUTO)}
         >
           <span className={styles.modeBtnIcon}>🔎</span>
@@ -159,14 +150,14 @@ function AttendanceVerifier() {
         </button>
       </div>
 
-      {/* ── Mode description ── */}
+      {/* Mode description */}
       <p className={styles.modeDesc}>
         {mode === MODE_LMS
           ? "Enter your LMS ID, activate the camera, then capture to verify."
-          : 'Capture face directly — system searches the vector database automatically (≥ 90% similarity).'}
+          : "Capture face directly — system searches the vector database automatically (≥ 90% similarity)."}
       </p>
 
-      {/* ── LMS Input (Mode 1 only) ── */}
+      {/* LMS Input (Mode 1 only) */}
       {mode === MODE_LMS && (
         <div className={styles.lmsRow}>
           <input
@@ -174,22 +165,24 @@ function AttendanceVerifier() {
             placeholder="Enter LMS ID…"
             value={lmsInput}
             onChange={(e) => setLmsInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && lmsReady && !cameraActive && startCamera()}
+            onKeyDown={(e) =>
+              e.key === "Enter" && lmsReady && !cameraActive && startCamera()
+            }
           />
           <button
             className={styles.primaryBtn}
             onClick={startCamera}
             disabled={!lmsReady || cameraActive}
           >
-            {cameraActive ? '📷 Camera On' : '📷 Activate Camera'}
+            {cameraActive ? "📷 Camera On" : "📷 Activate Camera"}
           </button>
         </div>
       )}
 
-      {/* ── Camera Error ── */}
+      {/* Camera Error */}
       {camError && <p className={styles.camError}>⚠️ {camError}</p>}
 
-      {/* ── Camera Portal ── */}
+      {/* Camera Portal */}
       {cameraActive && !result && (
         <div className={styles.cameraPortal}>
           <div className={styles.videoWrapper}>
@@ -203,22 +196,26 @@ function AttendanceVerifier() {
               onClick={captureAndVerify}
               disabled={capturing}
             >
-              {capturing
-                ? <><span className={styles.captureSpinner} /> Verifying…</>
-                : '📸 Capture & Verify'}
+              {capturing ? (
+                <><span className={styles.captureSpinner} /> Verifying…</>
+              ) : (
+                "📸 Capture & Verify"
+              )}
             </button>
-            <button className={styles.cancelCamBtn} onClick={stopCamera}>Cancel</button>
+            <button className={styles.cancelCamBtn} onClick={stopCamera}>
+              Cancel
+            </button>
           </div>
         </div>
       )}
 
-      {/* ── Result ── */}
+      {/* Result */}
       {result && (
         <div className={`${styles.resultCard} ${result.error ? styles.resultError : styles.resultSuccess}`}>
           {result.error ? (
             <>
               <span className={styles.resultIcon}>❌</span>
-              <div>
+              <div className={styles.resultInfo}>
                 <strong>Verification Failed</strong>
                 <p>{safeErrorMsg(result.error)}</p>
               </div>
@@ -227,7 +224,7 @@ function AttendanceVerifier() {
             <>
               <span className={styles.resultIcon}>✅</span>
               <div className={styles.resultInfo}>
-                <strong>{result.message || 'Attendance Marked Successfully'}</strong>
+                <strong>{result.message || "Attendance Marked Successfully"}</strong>
                 <table className={styles.resultTable}>
                   <tbody>
                     <tr>
@@ -261,21 +258,40 @@ function AttendanceVerifier() {
 ───────────────────────────────────────────── */
 function DealerDashboard({ setUser }) {
   const [mode, setMode] = useState(null);
-  const { employees, loading, error, setError, fetchEmployees, updateEmployeeName, deleteEmployee } = useEmployees();
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const {
+    employees, loading, error, setError,
+    fetchEmployees, updateEmployeeName, deleteEmployee,
+  } = useEmployees();
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
 
-  // Sync local status with hook error
+  // Permission state
+  const [permissions, setPermissions] = useState([]);
+
+  useEffect(() => {
+    api.get("/my-permissions")
+      .then((res) => setPermissions(res.data.permissions))
+      .catch(() => setPermissions([]));
+  }, []);
+
+  const can = (perm) => permissions.includes(perm);
+
   useEffect(() => {
     if (error) setStatus(error);
   }, [error]);
 
   useEffect(() => {
-    if (mode === 'manage') fetchEmployees();
+    if (mode === "manage") fetchEmployees();
   }, [mode, fetchEmployees]);
 
   const handleRegister = async (formData) => {
-    await api.post('/register', formData);
+    try {
+      setStatus("⌛ Registering employee...");
+      await api.post("/register", formData);
+      setStatus("✅ Employee registered successfully");
+    } catch (err) {
+      setStatus(`❌ Registration failed: ` + extractError(err));
+    }
   };
 
   const handleLogout = () => {
@@ -289,23 +305,16 @@ function DealerDashboard({ setUser }) {
       emp.employee_id.includes(search)
   );
 
-  // ---- Verify mode — now uses AttendanceVerifier ----
-  if (mode === 'verify') {
+  // ---- Verify mode ----
+  if (mode === "verify") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button
-              onClick={() => setMode(null)}
-              className={styles.backButton}
-            >
-              ‹
-            </button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
             <h2>Verify Attendance</h2>
           </div>
-
-          <StatusBanner message={status} onDismiss={() => setStatus('')} />
-
+          <StatusBanner message={status} onDismiss={() => setStatus("")} />
           <AttendanceVerifier />
         </div>
       </div>
@@ -313,14 +322,12 @@ function DealerDashboard({ setUser }) {
   }
 
   // ---- Register mode ----
-  if (mode === 'register') {
+  if (mode === "register") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>
-              ‹
-            </button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
             <h2>Register New</h2>
           </div>
           <RegisterEmployeeForm onRegister={handleRegister} onCancel={() => setMode(null)} />
@@ -330,14 +337,12 @@ function DealerDashboard({ setUser }) {
   }
 
   // ---- Manage mode ----
-  if (mode === 'manage') {
+  if (mode === "manage") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>
-              ‹
-            </button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
             <h2>Manage Employees</h2>
           </div>
           <input
@@ -347,11 +352,9 @@ function DealerDashboard({ setUser }) {
             onChange={(e) => setSearch(e.target.value)}
             className={`${styles.input} ${styles.searchInput}`}
           />
-          <StatusBanner message={status} onDismiss={() => setStatus('')} />
+          <StatusBanner message={status} onDismiss={() => setStatus("")} />
           {loading ? (
-            <div className={styles.loadingText}>
-              <Spinner /> Loading…
-            </div>
+            <div className={styles.loadingText}><Spinner /> Loading…</div>
           ) : (
             <EmployeeTable
               employees={filteredEmployees}
@@ -373,22 +376,34 @@ function DealerDashboard({ setUser }) {
             <h1>Dealer Dashboard</h1>
             <p>Attendance management</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutButton}>
-            Logout
-          </button>
+          <button onClick={handleLogout} className={styles.logoutButton}>Logout</button>
         </div>
         <div className={styles.menuGrid}>
-          <button onClick={() => setMode('verify')} className={styles.menuCard}>
+          <button onClick={() => setMode("verify")} className={styles.menuCard}>
             ✅ Verify Attendance
           </button>
-          <button onClick={() => setMode('register')} className={styles.menuCard}>
-            ➕ Register New
-          </button>
-          <button onClick={() => setMode('manage')} className={styles.menuCard}>
-            📋 Manage Employees
-          </button>
+          {can("add_employee") && (
+            <button onClick={() => setMode("register")} className={styles.menuCard}>
+              ➕ Register New
+            </button>
+          )}
+          {(can("delete_employee") || can("update_face_id")) && (
+            <button onClick={() => setMode("manage")} className={styles.menuCard}>
+              📋 Manage Employees
+            </button>
+          )}
+          {can("access_reports") && (
+            <button onClick={() => setMode("reports")} className={styles.menuCard}>
+              📊 Reports
+            </button>
+          )}
+          {can("modify_attendance") && (
+            <button onClick={() => setMode("attendance")} className={styles.menuCard}>
+              ✏️ Modify Attendance
+            </button>
+          )}
         </div>
-        <StatusBanner message={status} onDismiss={() => setStatus('')} />
+        <StatusBanner message={status} onDismiss={() => setStatus("")} />
       </div>
     </div>
   );
