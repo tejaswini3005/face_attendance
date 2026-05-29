@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routes import employees, attendance, auth, users
+from .routes import employees, attendance, auth, users, permissions
 from .config import settings
 import os
 
@@ -34,19 +34,14 @@ app.add_middleware(
 async def log_requests(request: Request, call_next):
     t0 = time.perf_counter()
     print(f"➡️  {request.method} {request.url.path}")
-
     try:
         response = await call_next(request)
     except Exception:
         traceback.print_exc()
         return JSONResponse(
             status_code=500,
-            content={
-                "code": "INTERNAL_ERROR",
-                "message": "An unexpected server error occurred."
-            },
+            content={"code": "INTERNAL_ERROR", "message": "An unexpected server error occurred."},
         )
-
     elapsed = round((time.perf_counter() - t0) * 1000)
     print(f"⬅️  {response.status_code} ({elapsed}ms)")
     return response
@@ -56,20 +51,14 @@ async def log_requests(request: Request, call_next):
 async def not_found_handler(request: Request, exc):
     return JSONResponse(
         status_code=404,
-        content={
-            "code": "NOT_FOUND",
-            "message": f"Route {request.url.path} not found"
-        },
+        content={"code": "NOT_FOUND", "message": f"Route {request.url.path} not found"},
     )
 
 @app.exception_handler(405)
 async def method_not_allowed(request: Request, exc):
     return JSONResponse(
         status_code=405,
-        content={
-            "code": "METHOD_NOT_ALLOWED",
-            "message": f"{request.method} not allowed on {request.url.path}"
-        },
+        content={"code": "METHOD_NOT_ALLOWED", "message": f"{request.method} not allowed on {request.url.path}"},
     )
 
 @app.exception_handler(500)
@@ -77,10 +66,7 @@ async def server_error_handler(request: Request, exc):
     traceback.print_exc()
     return JSONResponse(
         status_code=500,
-        content={
-            "code": "INTERNAL_ERROR",
-            "message": "An unexpected server error occurred."
-        },
+        content={"code": "INTERNAL_ERROR", "message": "An unexpected server error occurred."},
     )
 
 # ── Health check ───────────────────────────────────────────────────────────
@@ -89,26 +75,8 @@ async def health():
     return {"status": "ok", "version": app.version}
 
 # ── Routers ────────────────────────────────────────────────────────────────
-app.include_router(
-    employees.router,
-    prefix="/api",
-    tags=["Employees"],
-)
-
-app.include_router(
-    attendance.router,
-    prefix="/api/attendance",
-    tags=["Attendance"],
-)
-
-app.include_router(
-    auth.router,
-    prefix="/api",
-    tags=["Authentication"],
-)
-
-app.include_router(
-    users.router,
-    prefix="/api",
-    tags=["Users"],
-)
+app.include_router(employees.router, prefix="/api", tags=["Employees"])
+app.include_router(attendance.router, prefix="/api/attendance", tags=["Attendance"])
+app.include_router(auth.router, prefix="/api", tags=["Authentication"])
+app.include_router(users.router, prefix="/api", tags=["Users"])
+app.include_router(permissions.router, prefix="/api", tags=["Permissions"])

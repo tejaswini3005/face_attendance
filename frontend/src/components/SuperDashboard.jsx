@@ -30,6 +30,7 @@ function safeErrorMsg(err) {
 ───────────────────────────────────────────── */
 function SuperDashboard({ setUser }) {
   const {
+<<<<<<< HEAD
     employees, loading, error, setError,
     fetchEmployees, updateEmployeeName, deleteEmployee,
   } = useEmployees();
@@ -43,6 +44,29 @@ function SuperDashboard({ setUser }) {
   const [newUsername, setNewUsername]     = useState('');
   const [newPassword, setNewPassword]     = useState('');
   const [newRole, setNewRole]             = useState('dealer');
+=======
+    employees,
+    loading,
+    error,
+    setError,
+    fetchEmployees,
+    updateEmployeeName,
+    deleteEmployee,
+  } = useEmployees();
+  const [users, setUsers] = useState([]);
+  const [userMsg, setUserMsg] = useState("");
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [updateFaceFor, setUpdateFaceFor] = useState(null);
+  const [searchLmsId, setSearchLmsId] = useState("");
+  const [searchResult, setSearchResult] = useState(null);
+  const [newUsername, setNewUsername] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newRole, setNewRole] = useState("dealer");
+  const [canAddEmployee, setCanAddEmployee] = useState(true);
+  const [canDeleteEmployee, setCanDeleteEmployee] = useState(false);
+  const [canViewLogs, setCanViewLogs] = useState(true);
+  const [canRegisterDevices, setCanRegisterDevices] = useState(false);
+>>>>>>> origin/harshal
 
   useEffect(() => {
     fetchEmployees();
@@ -55,7 +79,11 @@ function SuperDashboard({ setUser }) {
 
   const fetchUsers = async () => {
     try {
+<<<<<<< HEAD
       const res = await api.get('/admin/users');
+=======
+      const res = await api.get("/admin/users");
+>>>>>>> origin/harshal
       setUsers(res.data);
     } catch (err) {
       setUserMsg(`❌ Failed to load users: ${extractError(err)}`);
@@ -74,12 +102,22 @@ function SuperDashboard({ setUser }) {
   };
 
   const handleUpdateFace = async (empId, formData) => {
+<<<<<<< HEAD
     await api.put(`/employees/${empId}/face`, formData);
     setUserMsg('✅ Face updated');
+=======
+    try {
+      await api.put(`/employees/${empId}/face`, formData);
+      setUserMsg("✅ Face updated");
+    } catch (err) {
+      setUserMsg(`❌ Update failed: ${extractError(err)}`);
+    }
+>>>>>>> origin/harshal
   };
 
   const handleCreateUser = async () => {
     if (!newUsername.trim() || !newPassword.trim()) {
+<<<<<<< HEAD
       setUserMsg('❌ Username and password required');
       return;
     }
@@ -93,6 +131,29 @@ function SuperDashboard({ setUser }) {
       setNewUsername('');
       setNewPassword('');
       setNewRole('dealer');
+=======
+      setUserMsg("❌ Username and password required");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("username", newUsername.trim());
+    fd.append("password", newPassword);
+    fd.append("role", newRole);
+    fd.append("can_add_employee", canAddEmployee);
+    fd.append("can_delete_employee", canDeleteEmployee);
+    fd.append("can_view_all_logs", canViewLogs);
+    fd.append("can_register_devices", canRegisterDevices);
+    try {
+      await api.post("/admin/users", fd);
+      setUserMsg(`✅ User "${newUsername}" created`);
+      setNewUsername("");
+      setNewPassword("");
+      setNewRole("dealer");
+      setCanAddEmployee(true);
+      setCanDeleteEmployee(false);
+      setCanViewLogs(true);
+      setCanRegisterDevices(false);
+>>>>>>> origin/harshal
       fetchUsers();
     } catch (err) {
       setUserMsg(`❌ Create failed: ${extractError(err)}`);
@@ -110,8 +171,25 @@ function SuperDashboard({ setUser }) {
     }
   };
 
+  const handleUpdatePermission = async (userId, field, value, currentPerms) => {
+    try {
+      const payload = {
+        can_add_employee: currentPerms?.can_add_employee ?? false,
+        can_delete_employee: currentPerms?.can_delete_employee ?? false,
+        can_view_all_logs: currentPerms?.can_view_all_logs ?? false,
+        can_register_devices: currentPerms?.can_register_devices ?? false,
+        [field]: value,
+      };
+      await api.put(`/admin/users/${userId}/permissions`, payload);
+      setUserMsg("✅ Permissions updated successfully");
+      fetchUsers();
+    } catch (err) {
+      setUserMsg(`❌ Failed to update permissions: ${extractError(err)}`);
+    }
+  };
+
   const handleRegister = async (formData) => {
-    await api.post('/register', formData);
+    await api.post("/register", formData);
     fetchEmployees();
   };
 
@@ -122,11 +200,11 @@ function SuperDashboard({ setUser }) {
 
   const extraColumns = [
     {
-      label: 'Registered',
+      label: "Registered",
       render: (emp) => new Date(emp.created_at).toLocaleString(),
     },
     {
-      label: 'Actions',
+      label: "Actions",
       render: (emp) => (
         <button
           onClick={() => setUpdateFaceFor(emp.employee_id)}
@@ -148,7 +226,9 @@ function SuperDashboard({ setUser }) {
             <h1 className={styles.title}>Super Dashboard</h1>
             <p className={styles.sub}>Full system administration</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
+          <button onClick={handleLogout} className={styles.logoutBtn}>
+            Logout
+          </button>
         </div>
 
         <AttendanceDashboard />
@@ -224,31 +304,153 @@ function SuperDashboard({ setUser }) {
               onChange={(e) => setNewPassword(e.target.value)}
               className={styles.input}
             />
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "6px" }}
+            >
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canAddEmployee}
+                  onChange={(e) => setCanAddEmployee(e.target.checked)}
+                />{" "}
+                Can Add Employees
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canDeleteEmployee}
+                  onChange={(e) => setCanDeleteEmployee(e.target.checked)}
+                />{" "}
+                Can Delete Employees
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canViewLogs}
+                  onChange={(e) => setCanViewLogs(e.target.checked)}
+                />{" "}
+                Can View Logs
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canRegisterDevices}
+                  onChange={(e) => setCanRegisterDevices(e.target.checked)}
+                />{" "}
+                Can Register Devices
+              </label>
+            </div>
             <select
               value={newRole}
               onChange={(e) => setNewRole(e.target.value)}
               className={styles.select}
             >
               <option value="dealer">Dealer</option>
-              <option value="super">Super User</option>
+              <option value="super">Super Admin</option>
             </select>
-            <button onClick={handleCreateUser} className={styles.primaryBtn}>Add User</button>
+            <button onClick={handleCreateUser} className={styles.primaryBtn}>
+              Add Dealer
+            </button>
           </div>
           <div className={styles.tableResponsive}>
             <table className={styles.userTable}>
               <thead>
                 <tr>
-                  <th>ID</th><th>Username</th><th>Role</th><th>Created</th><th></th>
+                  <th>ID</th>
+                  <th>Username</th>
+                  <th>Role</th>
+                  <th>Permissions</th>
+                  <th>Created</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
-                {users.length === 0 ? (
-                  <tr><td colSpan={5} className={styles.emptyRow}>No users found.</td></tr>
-                ) : users.map((u) => (
+                {users.map((u) => (
                   <tr key={u.id}>
                     <td>{u.id}</td>
                     <td>{u.username}</td>
-                    <td>{u.role === 'super' ? '👑 Super' : '🔹 Dealer'}</td>
+                    <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
+                    <td>
+                      {u.role === "dealer" ? (
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "5px",
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={u.permissions?.can_add_employee || false}
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_add_employee",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            Add Employees
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={
+                                u.permissions?.can_delete_employee || false
+                              }
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_delete_employee",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            Delete Employees
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={
+                                u.permissions?.can_view_all_logs || false
+                              }
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_view_all_logs",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            View Logs
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={
+                                u.permissions?.can_register_devices || false
+                              }
+                              onChange={(e) =>
+                                handleUpdatePermission(
+                                  u.id,
+                                  "can_register_devices",
+                                  e.target.checked,
+                                  u.permissions,
+                                )
+                              }
+                            />{" "}
+                            Register Devices
+                          </label>
+                        </div>
+                      ) : (
+                        <span style={{ color: "#888" }}>All Access</span>
+                      )}
+                    </td>
                     <td>{new Date(u.created_at).toLocaleString()}</td>
                     <td>
                       <button
@@ -265,6 +467,16 @@ function SuperDashboard({ setUser }) {
           </div>
         </div>
 
+        {/* Permission Management */}
+        <div className={styles.card}>
+          <h3>🔐 Permission Management</h3>
+          <p
+            style={{ color: "#6b7280", fontSize: "14px", marginBottom: "16px" }}
+          >
+            Grant or revoke permissions for dealer users dynamically
+          </p>
+          <PermissionPanel users={users} />
+        </div>
       </div>
 
       {/* ── Modals ── */}

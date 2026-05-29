@@ -65,7 +65,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
               videoReadyRef.current = true;
               setCameraActive(true);
               setCaptureEnabled(true);
-              setStatus('Camera ready – Capture Image 1/2 (face straight)');
+              setStatus('Camera ready – click "Capture"');
             } else {
               setCamError('Could not obtain video frame size.');
               setStatus('Camera error');
@@ -76,7 +76,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
         videoReadyRef.current = true;
         setCameraActive(true);
         setCaptureEnabled(true);
-        setStatus('Camera ready – Capture Image 1/2 (face straight)');
+        setStatus('Camera ready – click "Capture"');
       }, { once: true });
 
       video.addEventListener('error', (e) => {
@@ -99,8 +99,6 @@ const FacePrefilter = ({ onCaptureReady }) => {
     stopVideoTracks();
     resetVideoElement();
     videoReadyRef.current = false;
-    setCaptureCount(0);
-    setCapturedImages([]);
     setStatus('Camera stopped');
   };
 

@@ -261,21 +261,77 @@ function AttendanceVerifier() {
 ───────────────────────────────────────────── */
 function DealerDashboard({ setUser }) {
   const [mode, setMode] = useState(null);
-  const { employees, loading, error, setError, fetchEmployees, updateEmployeeName, deleteEmployee } = useEmployees();
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [scanMethod, setScanMethod] = useState(null);
+  const [verifyId, setVerifyId] = useState("");
+  const {
+    employees,
+    loading,
+    error,
+    setError,
+    fetchEmployees,
+    updateEmployeeName,
+    deleteEmployee,
+  } = useEmployees();
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
 
-  // Sync local status with hook error
+  // ── Permission state ──
+  const [permissions, setPermissions] = useState([]);
+
+  useEffect(() => {
+    api
+      .get("/my-permissions")
+      .then((res) => setPermissions(res.data.permissions))
+      .catch(() => setPermissions([]));
+  }, []);
+
+  const can = (perm) => permissions.includes(perm);
+
   useEffect(() => {
     if (error) setStatus(error);
   }, [error]);
 
   useEffect(() => {
-    if (mode === 'manage') fetchEmployees();
+    if (mode === "manage") fetchEmployees();
   }, [mode, fetchEmployees]);
 
+  const handleVerifyCapture = async (imageData) => {
+    if (scanMethod === "id" && !/^\d{6}$/.test(verifyId)) {
+      setStatus("❌ Please enter a valid 6-digit ID first");
+      return;
+    }
+    try {
+      setStatus("⌛ Verifying...");
+      const payload = {};
+      if (scanMethod === "id") payload.employee_id = verifyId;
+      if (Array.isArray(imageData)) {
+        payload.images = imageData;
+      } else {
+        payload.image = imageData;
+      }
+      const response = await api.post("/verify", payload);
+      const imageCount = Array.isArray(imageData) ? imageData.length : 1;
+      setStatus(
+        `✅ Welcome ${response.data.name} (ID: ${response.data.employee_id}) - ${imageCount} image(s) used`,
+      );
+      setTimeout(() => {
+        setMode(null);
+        setVerifyId("");
+        setScanMethod(null);
+      }, 3000);
+    } catch (err) {
+      setStatus(`❌ Verification failed: ` + extractError(err));
+    }
+  };
+
   const handleRegister = async (formData) => {
-    await api.post('/register', formData);
+    try {
+      setStatus("⌛ Registering employee...");
+      await api.post("/register", formData);
+      setStatus("✅ Employee registered successfully");
+    } catch (err) {
+      setStatus(`❌ Registration failed: ` + extractError(err));
+    }
   };
 
   const handleLogout = () => {
@@ -286,17 +342,20 @@ function DealerDashboard({ setUser }) {
   const filteredEmployees = employees.filter(
     (emp) =>
       emp.name.toLowerCase().includes(search.toLowerCase()) ||
-      emp.employee_id.includes(search)
+      emp.employee_id.includes(search),
   );
 
-  // ---- Verify mode — now uses AttendanceVerifier ----
-  if (mode === 'verify') {
+  if (mode === "verify") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
             <button
-              onClick={() => setMode(null)}
+              onClick={() => {
+                setMode(null);
+                setVerifyId("");
+                setScanMethod(null);
+              }}
               className={styles.backButton}
             >
               ‹
@@ -307,13 +366,95 @@ function DealerDashboard({ setUser }) {
           <StatusBanner message={status} onDismiss={() => setStatus('')} />
 
           <AttendanceVerifier />
+          {!scanMethod ? (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "15px",
+                padding: "20px",
+              }}
+            >
+              <button
+                onClick={() => setScanMethod("face")}
+                style={{
+                  padding: "15px",
+                  fontSize: "1.1rem",
+                  backgroundColor: "#4CAF50",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                }}
+              >
+                📸 Quick Face Scan (Auto Detect)
+              </button>
+              <div style={{ textAlign: "center", color: "#666" }}>OR</div>
+              <button
+                onClick={() => setScanMethod("id")}
+                style={{
+                  padding: "15px",
+                  fontSize: "1.1rem",
+                  backgroundColor: "#2196F3",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                }}
+              >
+                🔢 Verify with LMS ID
+              </button>
+            </div>
+          ) : (
+            <>
+              {scanMethod === "id" && (
+                <div style={{ padding: "0 20px 20px", marginTop: "10px" }}>
+                  <label
+                    style={{
+                      display: "block",
+                      marginBottom: "8px",
+                      fontWeight: "bold",
+                    }}
+                  >
+                    Enter 6-Digit LMS ID
+                  </label>
+                  <input
+                    type="text"
+                    maxLength="6"
+                    placeholder="e.g. 123456"
+                    value={verifyId}
+                    onChange={(e) =>
+                      setVerifyId(e.target.value.replace(/\D/g, ""))
+                    }
+                    className={styles.input}
+                    style={{
+                      fontSize: "1.2rem",
+                      textAlign: "center",
+                      letterSpacing: "4px",
+                    }}
+                  />
+                </div>
+              )}
+              <StatusBanner message={status} onDismiss={() => setStatus("")} />
+              {scanMethod === "face" ||
+              (scanMethod === "id" && verifyId.length === 6) ? (
+                <FacePrefilter onCaptureReady={handleVerifyCapture} />
+              ) : (
+                <div
+                  className={styles.placeholder}
+                  style={{ textAlign: "center", padding: "20px" }}
+                >
+                  Please enter your 6-digit ID to start camera
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
     );
   }
 
-  // ---- Register mode ----
-  if (mode === 'register') {
+  if (mode === "register") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
@@ -323,14 +464,16 @@ function DealerDashboard({ setUser }) {
             </button>
             <h2>Register New</h2>
           </div>
-          <RegisterEmployeeForm onRegister={handleRegister} onCancel={() => setMode(null)} />
+          <RegisterEmployeeForm
+            onRegister={handleRegister}
+            onCancel={() => setMode(null)}
+          />
         </div>
       </div>
     );
   }
 
-  // ---- Manage mode ----
-  if (mode === 'manage') {
+  if (mode === "manage") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
@@ -347,7 +490,7 @@ function DealerDashboard({ setUser }) {
             onChange={(e) => setSearch(e.target.value)}
             className={`${styles.input} ${styles.searchInput}`}
           />
-          <StatusBanner message={status} onDismiss={() => setStatus('')} />
+          <StatusBanner message={status} onDismiss={() => setStatus("")} />
           {loading ? (
             <div className={styles.loadingText}>
               <Spinner /> Loading…
@@ -364,7 +507,6 @@ function DealerDashboard({ setUser }) {
     );
   }
 
-  // ---- Main menu ----
   return (
     <div className={styles.dashboard}>
       <div className={styles.dashboardInner}>
@@ -378,17 +520,43 @@ function DealerDashboard({ setUser }) {
           </button>
         </div>
         <div className={styles.menuGrid}>
-          <button onClick={() => setMode('verify')} className={styles.menuCard}>
+          <button onClick={() => setMode("verify")} className={styles.menuCard}>
             ✅ Verify Attendance
           </button>
-          <button onClick={() => setMode('register')} className={styles.menuCard}>
-            ➕ Register New
-          </button>
-          <button onClick={() => setMode('manage')} className={styles.menuCard}>
-            📋 Manage Employees
-          </button>
+          {can("add_employee") && (
+            <button
+              onClick={() => setMode("register")}
+              className={styles.menuCard}
+            >
+              ➕ Register New
+            </button>
+          )}
+          {(can("delete_employee") || can("update_face_id")) && (
+            <button
+              onClick={() => setMode("manage")}
+              className={styles.menuCard}
+            >
+              📋 Manage Employees
+            </button>
+          )}
+          {can("access_reports") && (
+            <button
+              onClick={() => setMode("reports")}
+              className={styles.menuCard}
+            >
+              📊 Reports
+            </button>
+          )}
+          {can("modify_attendance") && (
+            <button
+              onClick={() => setMode("attendance")}
+              className={styles.menuCard}
+            >
+              ✏️ Modify Attendance
+            </button>
+          )}
         </div>
-        <StatusBanner message={status} onDismiss={() => setStatus('')} />
+        <StatusBanner message={status} onDismiss={() => setStatus("")} />
       </div>
     </div>
   );

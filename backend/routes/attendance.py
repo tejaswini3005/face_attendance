@@ -5,21 +5,17 @@ import uuid
 import time
 from typing import Optional
 
-from ..services.model_loader import detector, recognizer
+from ..services.attendance import find_employee_by_embedding, log_attendance
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks, crop_face_with_landmarks_with_origin
-from ..services.attendance import (
-    verify_employee_face,
-    identify_employee_face,
-    log_attendance
-)
+from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks
 
 router = APIRouter()
 
-# ---------------------------------------------------------------------------
-# Models
-# ---------------------------------------------------------------------------
+
+
+
+
 
 class VerifyRequest(BaseModel):
     employee_id: Optional[str] = None
@@ -175,89 +171,48 @@ async def verify(
             "code": "IMAGE_TOO_SMALL",
             "message": f"Image too small ({w}x{h}). Minimum 100x100 required."
         })
-    
-    print(f"[VERIFY:{debug_id}] Successfully extracted {len(embeddings)} embedding(s)")
-    
-    # ── 2. Average embeddings ──────────────────────────────────────────────
-    embeddings_array = np.array(embeddings, dtype=np.float32)
-    final_embedding = np.mean(embeddings_array, axis=0)
-    final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
-    
-    if len(embeddings) > 1:
-        # Compute consistency score (similarity between embeddings)
-        similarities = []
-        for emb in embeddings:
-            sim = float(np.dot(emb, final_embedding))
-            similarities.append(sim)
-        mean_similarity = np.mean(similarities)
-        print(f"[VERIFY:{debug_id}] Multi-image consistency: {mean_similarity:.4f} "
-              f"(from {len(embeddings)} images)")
-    
-    # ── 3. Verification threshold (slightly stricter for single image) ─────
-    match_threshold = settings.MATCH_THRESHOLD
-    if len(embeddings) == 1:
-        match_threshold += 0.02  # Stricter for single image
-        print(f"[VERIFY:{debug_id}] Single image mode: raising threshold to {match_threshold:.2f}")
+
+    print(f"[VERIFY:{debug_id}] YOLO bbox={bbox}, score={detection['score']:.3f}, area_ratio={face_area/image_area:.2f}")
+
+    # ── 3. Aligned crop (MediaPipe) ────────────────────────────────────────
+    landmarks = get_face_landmarks(img)
+    if landmarks is not None:
+        _mp_crop = crop_face_with_landmarks(img, landmarks)
+        face_crop_spoof = _mp_crop if _mp_crop is not None else raw_face_crop
+        print(f"[VERIFY:{debug_id}] MediaPipe crop OK")
     else:
-        print(f"[VERIFY:{debug_id}] Multi-image mode: using standard threshold {match_threshold:.2f}")
-    
-    # ── 4. 1:1 or 1:N Verification ─────────────────────────────────────────
+        face_crop_spoof = raw_face_crop
+        print(f"[VERIFY:{debug_id}] MediaPipe fallback → YOLO crop")
 
-    if request.employee_id:
+    # ── 4. Anti-spoof ──────────────────────────────────────────────────────
+    # --- FIXED: Passed the required bbox argument to verify_real_face ---
+    is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
+    if not is_real:
+        print(f"[VERIFY:{debug_id}] SPOOF REJECTED: {spoof_details}")
+        _spoof_error(spoof_details)
 
-        # 1:1 Verification
-        print(
-            f"[VERIFY:{debug_id}] "
-            f"1:1 Verification for ID "
-            f"{request.employee_id}"
-        )
+    print(f"[VERIFY:{debug_id}] Liveness OK — final={spoof_details.get('final', '?')}")
 
-        employee = await verify_employee_face(
-            request.employee_id,
-            final_embedding,
-            threshold=match_threshold
-        )
+    # ── 5. Embedding ───────────────────────────────────────────────────────
+    keypoints_rel = keypoints_abs - np.array([[x1, y1]])
+    try:
+        embedding = recognizer.get_embedding(raw_face_crop, keypoints_rel, debug_id=debug_id)
+    except Exception as e:
+        raise HTTPException(500, detail={"code": "EMBEDDING_ERROR", "message": f"Feature extraction failed: {e}"})
 
-    else:
+    # ── 6. Search ──────────────────────────────────────────────────────────
+    employee = await find_employee_by_embedding(embedding)
+    if not employee:
+        raise HTTPException(404, detail={
+            "code": "FACE_NOT_RECOGNIZED",
+            "message": "Face not recognized. Please register first or try again in better lighting.",
+        })
 
-        # 1:N Identification
-        print(
-            f"[VERIFY:{debug_id}] "
-            f"1:N Search across all employees"
-        )
+    elapsed = round((time.perf_counter() - t0) * 1000)
+    print(f"[VERIFY:{debug_id}] ✅ Matched {employee['employee_id']} ({employee['name']}) "
+          f"dist={employee['distance']:.4f} in {elapsed}ms")
 
-        employee = await identify_employee_face(
-            final_embedding,
-            threshold=match_threshold
-        )
-
-    if not employee or not employee.get("verified"):
-
-        raise HTTPException(
-            404,
-            detail={
-                "code": "FACE_NOT_RECOGNIZED",
-                "message":
-                    "Face does not match any registered "
-                    "employee or falls below similarity threshold.",
-            }
-        )
-
-    elapsed = round(
-        (time.perf_counter() - t0) * 1000
-    )
-
-    print(
-        f"[VERIFY:{debug_id}] ✅ Verified "
-        f"{employee['employee_id']} "
-        f"({employee['name']}) "
-        f"similarity={employee.get('similarity', 0.0):.4f} "
-        f"in {elapsed}ms"
-    )
-
-
-
-    # ── 5. Log ─────────────────────────────────────────────────────────────
+    # ── 7. Log ─────────────────────────────────────────────────────────────
     await log_attendance(employee["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)

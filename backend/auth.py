@@ -2,69 +2,32 @@
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+import bcrypt
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
-from pydantic import BaseModel
-
+from sqlalchemy import text
 from .database import get_db
-from .models import Dealer
 
-router = APIRouter()
 security = HTTPBasic()
 
-class LoginResponse(BaseModel):
-    username: str
-    role: str
-
-async def get_current_user(credentials: HTTPBasicCredentials = Depends(security), db: AsyncSession = Depends(get_db)):
-    # 1. Fetch user WITH their permissions loaded
+async def get_current_user(
+    credentials: HTTPBasicCredentials = Depends(security),
+    db: AsyncSession = Depends(get_db)
+):
     result = await db.execute(
-        select(Dealer).options(selectinload(Dealer.permissions)).where(Dealer.email == credentials.username)
+        text("SELECT id, username, password_hash, role FROM users WHERE username = :username"),
+        {"username": credentials.username}
     )
-    user = result.scalars().first()
-    
+    user = result.fetchone()
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Basic"},
-        )
-        
-    # 2. Verify password
-    is_password_correct = bcrypt.checkpw(
-        credentials.password.encode('utf-8'), 
-        user.hashed_password.encode('utf-8')
-    )
-    
-    if not is_password_correct:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Basic"},
-        )
-    
-    # 3. Extract permissions into a dictionary safely
-    perms = user.permissions
-    permissions_dict = {
-        "can_add_employee": perms.can_add_employee if perms else False,
-        "can_delete_employee": perms.can_delete_employee if perms else False,
-        "can_view_all_logs": perms.can_view_all_logs if perms else False,
-        "can_register_devices": perms.can_register_devices if perms else False,
-    }
-        
-    return {
-        "id": user.id, 
-        "username": user.email, 
-        "role": user.role,
-        "permissions": permissions_dict
-    }
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not bcrypt.checkpw(credentials.password.encode('utf-8'), user[2].encode('utf-8')):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    return {"id": user[0], "username": user[1], "role": user[3]}
 
-# Original role checker (Used for strictly Super Admin routes like adding dealers)
 def require_role(required_role: str):
-    async def role_checker(user: dict = Depends(get_current_user)):
-        if required_role == "super" and user.get("role") != "super":
-            raise HTTPException(status_code=403, detail="Requires Super Admin role")
+    async def role_checker(user = Depends(get_current_user)):
+        if user["role"] != required_role:
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
         return user
     return role_checker
 
