@@ -79,20 +79,42 @@ class CVLFaceRecognizer:
             scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
             return aligned, src_pts * scale
 
+    @staticmethod
+    def _brightness_variants(img_bgr: np.ndarray):
+        """Generate 3 brightness variants for TTA. Returns list of BGR images."""
+        variants = [img_bgr]
+        gray_mean = np.mean(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY))
+        # Only add dark/bright variants when they'd actually help
+        if gray_mean < 140:  # image is darkish — add a brightened version
+            bright = np.clip(img_bgr.astype(np.float32) * 1.4, 0, 255).astype(np.uint8)
+            variants.append(bright)
+        if gray_mean > 80:   # image is brightish — add a darkened version
+            dark = np.clip(img_bgr.astype(np.float32) * 0.7, 0, 255).astype(np.uint8)
+            variants.append(dark)
+        return variants
+
+    def _img_to_tensor(self, img_bgr: np.ndarray):
+        rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+        t = (rgb.astype(np.float32) / 127.5) - 1.0
+        return torch.from_numpy(np.transpose(t, (2, 0, 1))).float().unsqueeze(0).to(self.device)
+
     def get_embedding(self, face_crop_bgr, keypoints_5_rel, debug_id=None):
         aligned_face, aligned_kps = self._align_face(face_crop_bgr, keypoints_5_rel)
+
         kps_norm = ((aligned_kps / 112.0) * 2.0) - 1.0
         kps_tensor = torch.from_numpy(kps_norm).float().unsqueeze(0).to(self.device)
-        
-        rgb = cv2.cvtColor(aligned_face, cv2.COLOR_BGR2RGB)
-        img_tensor = (rgb.astype(np.float32) / 127.5) - 1.0
-        img_tensor = np.transpose(img_tensor, (2, 0, 1))
-        img_tensor = torch.from_numpy(img_tensor).float().unsqueeze(0).to(self.device)
-        
+
+        variants = self._brightness_variants(aligned_face)
+        embeddings = []
         with torch.no_grad():
-            embedding = self.model(img_tensor, kps_tensor)
-            if isinstance(embedding, torch.Tensor):
-                embedding = embedding.cpu().numpy()
-            embedding = embedding.flatten()
-            
-        return embedding / (np.linalg.norm(embedding) + 1e-8)
+            for v in variants:
+                out = self.model(self._img_to_tensor(v), kps_tensor)
+                if isinstance(out, torch.Tensor):
+                    out = out.cpu().numpy()
+                out = out.flatten()
+                out = out / (np.linalg.norm(out) + 1e-8)
+                embeddings.append(out)
+
+        # Average TTA embeddings then re-normalise
+        final = np.mean(embeddings, axis=0)
+        return final / (np.linalg.norm(final) + 1e-8)

@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from typing import List
 import bcrypt
 from ..database import get_db
 from ..auth import require_role
 from ..models import Dealer, DealerPermission
+from .permissions import PERMISSION_MAP, ALL_PERMISSIONS, get_or_create_dp
 
 router = APIRouter()
 
@@ -55,6 +57,23 @@ async def list_users(
         }
         for d in dealers
     ]
+
+
+@router.put("/admin/users/{user_id}/permissions")
+async def set_user_permissions(
+    user_id: str,
+    permissions: List[str],
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_role("super"))
+):
+    invalid = [p for p in permissions if p not in ALL_PERMISSIONS]
+    if invalid:
+        raise HTTPException(400, f"Invalid permissions: {invalid}. Valid: {ALL_PERMISSIONS}")
+    dp = await get_or_create_dp(user_id, db)
+    for col, perm_name in PERMISSION_MAP.items():
+        setattr(dp, col, perm_name in permissions)
+    await db.commit()
+    return {"user_id": user_id, "permissions": permissions}
 
 
 @router.delete("/admin/users/{user_id}")

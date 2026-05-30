@@ -35,7 +35,7 @@ class YOLOv12FaceDetector:
             self._transposed = False
             self._pred_width = test_out.shape[-1]
             
-        print(f"[DEBUG] YOLO initialized successfully. Output shape={test_out.shape}")
+        print(f"[DEBUG] YOLO initialized successfully. Output shape={test_out.shape}, pred_width={self._pred_width}, transposed={self._transposed}")
         self.debug = settings.DEBUG
 
     def detect(self, image_bgr, debug_id=None):
@@ -94,16 +94,24 @@ class YOLOv12FaceDetector:
             keypoints[:, 0] *= scale_x
             keypoints[:, 1] *= scale_y
         else:
+            # YOLO has no keypoints — always try MediaPipe first (much more accurate)
+            keypoints = None
             try:
                 from ..utils.alignment import get_face_landmarks
                 mp_kps = get_face_landmarks(image_bgr)
-                if isinstance(mp_kps, dict):
-                    keypoints = np.array([mp_kps['left_eye'], mp_kps['right_eye'], mp_kps['nose'], mp_kps['mouth_left'], mp_kps['mouth_right']], dtype=np.float32)
-                else:
-                    keypoints = np.array(mp_kps, dtype=np.float32)
-            except Exception:
+                if mp_kps is not None and isinstance(mp_kps, dict):
+                    kp_arr = np.array([mp_kps['left_eye'], mp_kps['right_eye'], mp_kps['nose'],
+                                       mp_kps['mouth_left'], mp_kps['mouth_right']], dtype=np.float32)
+                    if not np.isnan(kp_arr).any():
+                        keypoints = kp_arr
+                        print(f"[YOLO] Using MediaPipe landmarks (YOLO has no keypoints)")
+            except Exception as e:
+                print(f"[YOLO] MediaPipe failed: {e}")
+
+            if keypoints is None:
                 x1_b, y1_b, x2_b, y2_b = bbox
                 fw, fh = x2_b - x1_b, y2_b - y1_b
+                print(f"[YOLO] Falling back to geometry landmarks")
                 keypoints = np.array([[x1_b + fw * 0.3, y1_b + fh * 0.3], [x1_b + fw * 0.7, y1_b + fh * 0.3],
                                       [x1_b + fw * 0.5, y1_b + fh * 0.5], [x1_b + fw * 0.35, y1_b + fh * 0.7],
                                       [x1_b + fw * 0.65, y1_b + fh * 0.7]], dtype=np.float32)

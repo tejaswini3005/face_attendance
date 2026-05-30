@@ -64,9 +64,9 @@ def get_face_landmarks(image_bgr):
     h, w = image_bgr.shape[:2]
 
     return {
-        "left_eye":    np.array([lm[33].x  * w, lm[33].y  * h], dtype=np.float32),
-        "right_eye":   np.array([lm[263].x * w, lm[263].y * h], dtype=np.float32),
-        "nose":        np.array([lm[1].x   * w, lm[1].y   * h], dtype=np.float32),
+        "left_eye":    np.array([lm[468].x * w, lm[468].y * h], dtype=np.float32),
+        "right_eye":   np.array([lm[473].x * w, lm[473].y * h], dtype=np.float32),
+        "nose":        np.array([lm[4].x   * w, lm[4].y   * h], dtype=np.float32),
         "mouth_left":  np.array([lm[61].x  * w, lm[61].y  * h], dtype=np.float32),
         "mouth_right": np.array([lm[291].x * w, lm[291].y * h], dtype=np.float32),
     }

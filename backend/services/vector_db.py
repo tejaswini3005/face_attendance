@@ -119,7 +119,7 @@ class QdrantDB:
             print(f"[QDRANT][ERROR] get_vector_by_employee_id failed for {employee_id}: {e}")
             return None
 
-    async def search(self, embedding: list, threshold: float = 0.90) -> Optional[Dict]:
+    async def search(self, embedding: list, threshold: float = 0.80) -> Optional[Dict]:
         """
         Mode 2 — Auto Search.
         Searches all stored embeddings and returns the best match
@@ -136,24 +136,15 @@ class QdrantDB:
         normalized = self._normalize(embedding)
 
         try:
-            # Try standard search first
-            results = self.client.search(
+            results = self.client.query_points(
                 collection_name=self.collection,
-                query_vector=normalized,
+                query=normalized,
                 limit=1,
                 with_payload=True
-            )
+            ).points
         except Exception as e:
-            print(f"[QDRANT] search() failed ({e}), trying query_points()...")
-            try:
-                results = self.client.query_points(
-                    collection_name=self.collection,
-                    query=normalized,
-                    limit=1
-                ).points
-            except Exception as e2:
-                print(f"[QDRANT][ERROR] Both search methods failed: {e2}")
-                return None
+            print(f"[QDRANT][ERROR] query_points failed: {e}")
+            return None
 
         if not results:
             print("[QDRANT] search: no results returned")

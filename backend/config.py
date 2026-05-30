@@ -9,8 +9,8 @@ class Settings(BaseSettings):
     # PostgreSQL
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
-    DB_USER: str = "attendance_user"
-    DB_PASSWORD: str = "strongpassword"
+    DB_USER: str = "anshul"
+    DB_PASSWORD: str = "root"
     DB_NAME: str = "attendance"
 
     # Qdrant
@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     DEPTH_MODEL: str = str(BASE_DIR / "models" / "depth_anything_v2_vits.onnx")
 
     # Thresholds
-    MATCH_THRESHOLD: float = 0.85
+    MATCH_THRESHOLD: float = 0.80
     LIVENESS_THRESHOLD: float = 0.5
 
     # Debug

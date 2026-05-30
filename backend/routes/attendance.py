@@ -87,10 +87,10 @@ def _check_image_quality(img, debug_id=""):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
     brightness = np.mean(gray)
-    if brightness < 10:
+    if brightness < 30:
         print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
         return False, "Image too dark. Please ensure adequate lighting."
-    if brightness > 220:
+    if brightness > 230:
         print(f"[QUALITY:{debug_id}] Too bright (brightness={brightness:.0f})")
         return False, "Image too bright. Please adjust lighting."
 
@@ -123,12 +123,12 @@ def _decode_upload(contents: bytes, debug_id="") -> np.ndarray:
 def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple:
     """
     Full pipeline: detect → liveness → align → embed.
-    Returns (embedding, success, error_msg).
+    Returns (embedding, sharpness_score, success, error_msg).
     """
     try:
         detection = detector.detect(img, debug_id=debug_id)
         if not detection:
-            return None, False, "No face detected in this image"
+            return None, 0.0, False, "No face detected in this image"
 
         bbox = detection["bbox"]
         x1, y1, x2, y2 = map(int, bbox)
@@ -136,22 +136,23 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
 
         face_crop = img[max(0, y1):min(h, y2), max(0, x1):min(w_img, x2)]
         if face_crop.size == 0:
-            return None, False, "Face crop failed"
+            return None, 0.0, False, "Face crop failed"
+
+        sharpness = cv2.Laplacian(cv2.cvtColor(face_crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
 
         kpts_abs = _get_robust_landmarks(img, bbox, detection.get("keypoints_5"), debug_id)
 
-        # Liveness check
         is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
         if not is_real:
-            return None, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
+            return None, 0.0, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
 
         crop_origin = np.array([x1, y1], dtype=np.float32)
         keypoints_rel = kpts_abs - crop_origin
         embedding = recognizer.get_embedding(face_crop, keypoints_rel, debug_id=debug_id)
-        return embedding, True, None
+        return embedding, float(sharpness), True, None
 
     except Exception as e:
-        return None, False, str(e)
+        return None, 0.0, False, str(e)
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +187,7 @@ async def verify(request: VerifyRequest, req: Request = None):
         })
 
     # ── 1. Decode + extract embeddings ────────────────────────────────────
-    embeddings = []
+    embeddings = []   # (embedding, sharpness)
     for idx, b64_img in enumerate(images_to_process):
         sub_id = f"{debug_id}_img{idx + 1}"
         try:
@@ -202,10 +203,10 @@ async def verify(request: VerifyRequest, req: Request = None):
             if not quality_ok:
                 print(f"[{sub_id}] Quality failed: {quality_msg}"); continue
 
-            embedding, success, error_msg = _extract_embedding_single(img, sub_id)
+            embedding, sharpness, success, error_msg = _extract_embedding_single(img, sub_id)
             if success and embedding is not None:
-                embeddings.append(embedding)
-                print(f"[{sub_id}] ✅ Embedding extracted")
+                embeddings.append((embedding, sharpness))
+                print(f"[{sub_id}] ✅ Embedding extracted (sharpness={sharpness:.1f})")
             else:
                 print(f"[{sub_id}] ❌ {error_msg}")
         except Exception as e:
@@ -219,14 +220,16 @@ async def verify(request: VerifyRequest, req: Request = None):
 
     print(f"[VERIFY:{debug_id}] Extracted {len(embeddings)} embedding(s)")
 
-    # ── 2. Average embeddings ──────────────────────────────────────────────
-    final_embedding = np.mean(np.array(embeddings, dtype=np.float32), axis=0)
+    # ── 2. Sharpness-weighted embedding aggregation ────────────────────────
+    emb_array = np.array([e for e, _ in embeddings], dtype=np.float32)
+    weights = np.array([s for _, s in embeddings], dtype=np.float32)
+    weights = np.clip(weights, 1.0, None)          # avoid zero weights
+    weights = weights / weights.sum()
+    final_embedding = np.average(emb_array, axis=0, weights=weights)
     final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
 
     # ── 3. Threshold (stricter for single image) ───────────────────────────
     match_threshold = settings.MATCH_THRESHOLD
-    if len(embeddings) == 1:
-        match_threshold += 0.05
     print(f"[VERIFY:{debug_id}] Threshold={match_threshold:.2f}")
 
     # ── 4. 1:1 or 1:N ─────────────────────────────────────────────────────
@@ -291,13 +294,13 @@ async def auto_search_attendance(file: UploadFile = File(...)):
     if not quality_ok:
         raise HTTPException(400, detail={"code": "QUALITY_FAILED", "message": quality_msg})
 
-    embedding, success, error_msg = _extract_embedding_single(img, debug_id)
+    embedding, sharpness, success, error_msg = _extract_embedding_single(img, debug_id)
     if not success or embedding is None:
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
 
-    result = await vector_db.search(embedding, threshold=0.90)
+    result = await vector_db.search(embedding, threshold=settings.MATCH_THRESHOLD)
     if result is None:
         raise HTTPException(404, detail={
             "code": "NO_MATCH",
