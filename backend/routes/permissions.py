@@ -12,7 +12,7 @@ ALL_PERMISSIONS = [
     "update_face_id",
     "modify_attendance",
     "access_reports",
-    "admin_controls",
+    
 ]
 
 @router.get("/permissions/all")

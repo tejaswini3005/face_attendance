@@ -8,7 +8,7 @@ const PERMISSION_LABELS = {
   update_face_id: "📷 Update Face ID",
   modify_attendance: "✏️ Modify Attendance",
   access_reports: "📊 Access Reports",
-  admin_controls: "👑 Admin Controls",
+  
 };
 
 function PermissionPanel({ users }) {
@@ -16,6 +16,7 @@ function PermissionPanel({ users }) {
   const [allPermissions, setAllPermissions] = useState([]);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [selectedUser, setSelectedUser] = useState(null); 
 
   useEffect(() => {
     fetchAllPermissions();
@@ -86,43 +87,120 @@ function PermissionPanel({ users }) {
 
   return (
     <div className={styles.container}>
-      {message && (
-        <div className={styles.banner}>
-          <span>{message}</span>
-          <button onClick={() => setMessage("")}>✕</button>
+      {/* ── Dealer List Table ── */}
+      <table className={styles.dealerTable}>
+        <thead>
+          <tr>
+            <th>Username</th>
+            <th>Permissions Granted</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {dealers.map((user) => {
+            const grantedCount = (userPermissions[user.id] || []).length;
+            return (
+              <tr key={user.id}>
+                <td>🔹 {user.username}</td>
+                <td>
+                  <span
+                    style={{
+                      color: grantedCount > 0 ? "#16a34a" : "#dc2626",
+                      fontWeight: "500",
+                    }}
+                  >
+                    {grantedCount} / {allPermissions.length}
+                  </span>
+                </td>
+                <td>
+                  <button
+                    className={styles.manageBtn}
+                    onClick={() => setSelectedUser(user)}
+                  >
+                    🔐 Manage
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {/* ── Modal ── */}
+      {selectedUser && (
+        <div
+          className={styles.modalOverlay}
+          onClick={() => setSelectedUser(null)}
+        >
+          <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+            {/* Modal Header */}
+            <div className={styles.modalHeader}>
+              <div>
+                <h3>🔐 Manage Permissions</h3>
+                <p
+                  style={{
+                    color: "#6b7280",
+                    fontSize: "14px",
+                    margin: "4px 0 0",
+                  }}
+                >
+                  🔹 {selectedUser.username} — ID: {selectedUser.id}
+                </p>
+              </div>
+              <button
+                className={styles.closeBtn}
+                onClick={() => setSelectedUser(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Status Banner */}
+            {message && (
+              <div className={styles.banner}>
+                <span>{message}</span>
+                <button onClick={() => setMessage("")}>✕</button>
+              </div>
+            )}
+
+            {/* Permissions Grid */}
+            <div className={styles.permissionsGrid}>
+              {allPermissions.map((perm) => {
+                const granted = (
+                  userPermissions[selectedUser.id] || []
+                ).includes(perm);
+                return (
+                  <button
+                    key={perm}
+                    onClick={() =>
+                      togglePermission(selectedUser.id, perm, granted)
+                    }
+                    disabled={loading}
+                    className={`${styles.permBtn} ${granted ? styles.granted : styles.revoked}`}
+                  >
+                    <span className={styles.permLabel}>
+                      {PERMISSION_LABELS[perm] || perm}
+                    </span>
+                    <span className={styles.permStatus}>
+                      {granted ? "✅ Granted" : "❌ Revoked"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Modal Footer */}
+            <div className={styles.modalFooter}>
+              <button
+                className={styles.doneBtn}
+                onClick={() => setSelectedUser(null)}
+              >
+                 Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
-      {dealers.map((user) => (
-        <div key={user.id} className={styles.userCard}>
-          <div className={styles.userHeader}>
-            <div className={styles.userInfo}>
-              <span className={styles.username}>🔹 {user.username}</span>
-              <span className={styles.userId}>ID: {user.id}</span>
-            </div>
-            <span className={styles.roleTag}>Dealer</span>
-          </div>
-          <div className={styles.permissionsGrid}>
-            {allPermissions.map((perm) => {
-              const granted = (userPermissions[user.id] || []).includes(perm);
-              return (
-                <button
-                  key={perm}
-                  onClick={() => togglePermission(user.id, perm, granted)}
-                  disabled={loading}
-                  className={`${styles.permBtn} ${granted ? styles.granted : styles.revoked}`}
-                >
-                  <span className={styles.permLabel}>
-                    {PERMISSION_LABELS[perm] || perm}
-                  </span>
-                  <span className={styles.permStatus}>
-                    {granted ? "✅ Granted" : "❌ Revoked"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }
