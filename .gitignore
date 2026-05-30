@@ -1,9 +1,8 @@
-<<<<<<< HEAD
-cat << 'EOF' > .gitignore
 # Virtual environment
 venv/
 ENV/
 env/
+.venv/
 
 # Environment variables
 .env
@@ -14,219 +13,48 @@ __pycache__/
 *.pyo
 *.pyd
 
-# Local Debugging images/outputs
+# Models
+backend/models/
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.caffemodel
+*.prototxt
+
+# Silent face resources (large binary files)
+Silent-Face-Anti-Spoofing/resources/
+Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing/
+
+# Vector DB
+qdrant_data/
+.qdrant-initialized
+storage/
+storage.sqlite
+
+# Node
+node_modules/
+frontend/node_modules/
+
+# Debug outputs
+debug_*.jpg
 debug_frame_*.jpg
 *.png
 *.mp4
 
-# IDE files
+# Archives
+*.zip
+*.zip.*
+*.tar.gz
+
+# IDE
 .vscode/
 .idea/
 
-# Large Machine Learning Models & Archives (CRITICAL)
-*.onnx
-*.pth
-*.zip
-*.zip.*
-*.caffemodel
-*.prototxt
-saved_logs/
-
-# OS files
+# OS
 .DS_Store
 Thumbs.db
-EOF
 
-# Models
-*.pt
-*.pth
-*.ckpt
-backend/models/
-pretrained_model
-
-# Vector DB / embeddings
-storage/
-
-# Python
-venv/
-__pycache__/
-*.pyc
-
-# Environment
-.env
-venv/
-__pycache__/
-*.pyc
-
-qdrant_data/
-.qdrant-initialized
-
-debug_*.jpg
-
-*.tar.gz
-
-node_modules/
-
-frontend/node_modules/
-
-storage.sqlite
-Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing
-Silent-Face-Anti-Spoofing/resources
-
-pgvector/
-*.o
-*.bc
-*.so
-=======
-<<<<<<< HEAD
-cat << 'EOF' > .gitignore
-# Virtual environment
-venv/
-ENV/
-env/
-.venv
-# Environment variables
-.env
-
-
+# Qdrant binary
 qdrant-windows/
-qdrant-x86_64-unknown-linux-gnu.tar.gz
 qdrant
-
-# Python cache
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# Local Debugging images/outputs
-debug_frame_*.jpg
-*.png
-*.mp4
-
-# IDE files
-.vscode/
-.idea/
-
-# Large Machine Learning Models & Archives (CRITICAL)
-*.onnx
-*.pth
-*.zip
-*.zip.*
-*.caffemodel
-*.prototxt
-saved_logs/
-
-# OS files
-.DS_Store
-Thumbs.db
-EOF
-
-# Models
-*.pt
-*.pth
-*.ckpt
-backend/models/
-
-# Vector DB / embeddings
-storage/
-
-# Python
-venv/
-__pycache__/
-*.pyc
-
-# Environment
-.env
-venv/
-__pycache__/
-*.pyc
-
-qdrant_data/
-.qdrant-initialized
-
-debug_*.jpg
-
-*.tar.gz
-
-node_modules/
-
-frontend/node_modules/
-
-storage.sqlite
-=======
-cat << 'EOF' > .gitignore
-# Virtual environment
-venv/
-ENV/
-env/
-
-# Environment variables
-.env
-
-# Python cache
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# Local Debugging images/outputs
-debug_frame_*.jpg
-*.png
-*.mp4
-
-# IDE files
-.vscode/
-.idea/
-
-# Large Machine Learning Models & Archives (CRITICAL)
-*.onnx
-*.pth
-*.zip
-*.zip.*
-*.caffemodel
-*.prototxt
-saved_logs/
-
-# OS files
-.DS_Store
-Thumbs.db
-EOF
-
-# Models
-*.pt
-*.pth
-*.ckpt
-backend/models/
-pretrained_model
-
-# Vector DB / embeddings
-storage/
-
-# Python
-venv/
-__pycache__/
-*.pyc
-
-# Environment
-.env
-venv/
-__pycache__/
-*.pyc
-
-qdrant_data/
-.qdrant-initialized
-
-debug_*.jpg
-
-*.tar.gz
-
-node_modules/
-
-frontend/node_modules/
-
-storage.sqlite
-Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing
-Silent-Face-Anti-Spoofing/resources
->>>>>>> d98c48f372a4ce599eb4c58e078639538019ed3d
->>>>>>> origin/harshal
