@@ -44,14 +44,27 @@ async def get_current_user(credentials: HTTPBasicCredentials = Depends(security)
             headers={"WWW-Authenticate": "Basic"},
         )
     
-    # 3. Extract permissions into a dictionary safely
-    perms = user.permissions
-    permissions_dict = {
-        "can_add_employee": perms.can_add_employee if perms else False,
-        "can_delete_employee": perms.can_delete_employee if perms else False,
-        "can_view_all_logs": perms.can_view_all_logs if perms else False,
-        "can_register_devices": perms.can_register_devices if perms else False,
+    # 3. Extract permissions into a dictionary safely (dual-key support)
+    PERMISSION_MAP = {
+        "can_add_employee":      "add_employee",
+        "can_delete_employee":   "delete_employee",
+        "can_update_face_id":    "update_face_id",
+        "can_modify_attendance": "modify_attendance",
+        "can_view_all_logs":     "access_reports",
+        "can_register_devices":  "admin_controls",
     }
+    
+    perms = user.permissions
+    permissions_dict = {}
+    if perms:
+        for col, api_name in PERMISSION_MAP.items():
+            val = getattr(perms, col, False)
+            permissions_dict[col] = val
+            permissions_dict[api_name] = val
+    else:
+        for col, api_name in PERMISSION_MAP.items():
+            permissions_dict[col] = False
+            permissions_dict[api_name] = False
         
     return {
         "id": user.id, 

@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     # Thresholds
     # Use a stricter cosine similarity threshold for stable face matching.
     # Raise this value to reduce false accepts for visually similar faces.
-    MATCH_THRESHOLD: float = 0.73
+    MATCH_THRESHOLD: float = 0.63
     LIVENESS_THRESHOLD: float = 0.5
 
     # Debug

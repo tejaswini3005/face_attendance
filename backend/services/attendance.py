@@ -111,9 +111,15 @@ async def verify_employee_face(
         employee_name = row[0]
 
     # Step 2: Fetch embedding from Qdrant
-    stored_vector = vector_db.get_vector_by_employee_id(employee_id)
+    stored_vectors = vector_db.get_all_vectors_by_employee_id(employee_id)
 
-    if stored_vector is None:
+    # Fallback to single primary vector if scroll returned nothing
+    if not stored_vectors:
+        stored_vector = vector_db.get_vector_by_employee_id(employee_id)
+        if stored_vector is not None:
+            stored_vectors = [stored_vector]
+
+    if not stored_vectors:
         print(
             f"[DEBUG] Verification rejected: "
             f"No vector embedding registered "
@@ -122,22 +128,26 @@ async def verify_employee_face(
         return None
 
     # Convert safely to numpy arrays
-    stored_vector = np.array(stored_vector, dtype=np.float32)
-
     current_embedding = np.array(
         current_embedding,
         dtype=np.float32
     ).flatten()
 
-    # Step 3: Cosine similarity
-    similarity = float(np.dot(current_embedding, stored_vector))
+    # Step 3: Cosine similarity across all registered templates
+    best_similarity = -1.0
+    for stored_vector in stored_vectors:
+        stored_vector = np.array(stored_vector, dtype=np.float32)
+        sim = float(np.dot(current_embedding, stored_vector))
+        if sim > best_similarity:
+            best_similarity = sim
 
+    similarity = best_similarity
     distance = 1.0 - similarity
 
     print(
         f"[DEBUG] 1:1 Verification score calculated "
         f"for {employee_id} ({employee_name}): "
-        f"Similarity={similarity:.4f}"
+        f"Similarity={similarity:.4f} (across {len(stored_vectors)} template(s))"
     )
 
     # Step 4: Threshold evaluation
@@ -191,7 +201,7 @@ async def identify_employee_face(
     )
 
     # Search entire Qdrant DB
-    hits = await vector_db.search(current_embedding_list)
+    hits = await vector_db.search(current_embedding_list, threshold=threshold)
     # No matches found
     if not hits:
         print(
@@ -203,16 +213,12 @@ async def identify_employee_face(
             "verified": False
         }
 
-    best_hit = hits[0]
-
-    similarity = best_hit.score
+    similarity = hits.get("score", 0.0)
 
     # Threshold validation
     if similarity >= threshold:
 
-        employee_id = best_hit.payload.get(
-            "employee_id"
-        )
+        employee_id = hits.get("employee_id")
 
         # Ensure employee exists in SQL DB
         async with AsyncSessionLocal() as session:
@@ -298,7 +304,7 @@ async def fetch_logs_for_employee(employee_id: str):
     async with AsyncSessionLocal() as session:
         result = await session.execute(
             text("""
-                SELECT employee_id, status, timestamp
+                SELECT id, employee_id, status, timestamp
                 FROM attendance_logs
                 WHERE employee_id = :employee_id
                 ORDER BY timestamp DESC
@@ -309,7 +315,7 @@ async def fetch_logs_for_employee(employee_id: str):
         if not rows:
             return None
         return [
-            {"employee_id": r[0], "status": r[1], "timestamp": str(r[2])}
+            {"id": r[0], "employee_id": r[1], "status": r[2], "timestamp": str(r[3])}
             for r in rows
         ]
 
@@ -318,7 +324,7 @@ async def fetch_logs(limit: int = 100):
         result = await session.execute(
             text(
                 """
-                SELECT employee_id, status, timestamp
+                SELECT id, employee_id, status, timestamp
                 FROM attendance_logs
                 ORDER BY timestamp DESC
                 LIMIT :limit
@@ -331,12 +337,56 @@ async def fetch_logs(limit: int = 100):
 
         return [
             {
-                "employee_id": r[0],
-                "status": r[1],
-                "timestamp": str(r[2])
+                "id": r[0],
+                "employee_id": r[1],
+                "status": r[2],
+                "timestamp": str(r[3])
             }
             for r in rows
         ]
+
+async def create_manual_log(employee_id: str, status: str) -> dict:
+    # Verify employee exists first
+    async with AsyncSessionLocal() as session:
+        emp_result = await session.execute(
+            text("SELECT 1 FROM employees WHERE employee_id = :eid"),
+            {"eid": employee_id}
+        )
+        if not emp_result.fetchone():
+            raise ValueError(f"Employee with LMS ID {employee_id} does not exist.")
+            
+        # Insert new attendance log
+        new_log = AttendanceLog(
+            employee_id=employee_id,
+            status=status
+        )
+        session.add(new_log)
+        await session.commit()
+        await session.refresh(new_log)
+        return {
+            "id": new_log.id,
+            "employee_id": new_log.employee_id,
+            "status": new_log.status,
+            "timestamp": str(new_log.timestamp)
+        }
+
+async def update_log_status(log_id: str, new_status: str) -> bool:
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text("UPDATE attendance_logs SET status = :status WHERE id = :id"),
+            {"status": new_status, "id": log_id}
+        )
+        await session.commit()
+        return result.rowcount > 0
+
+async def delete_log(log_id: str) -> bool:
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text("DELETE FROM attendance_logs WHERE id = :id"),
+            {"id": log_id}
+        )
+        await session.commit()
+        return result.rowcount > 0
 
 
 async def list_employees():
@@ -426,8 +476,19 @@ async def update_employee_embedding(
     employee_id: str,
     embedding: np.ndarray | list
 ):
+    # Fetch employee's actual name from SQL database to preserve it in Qdrant
+    employee_name = "Unknown"
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text("SELECT name FROM employees WHERE employee_id = :eid"),
+            {"eid": employee_id}
+        )
+        row = result.fetchone()
+        if row:
+            employee_name = row[0]
+
     emb_list = embedding.tolist() if hasattr(embedding, "tolist") else list(embedding)
-    vector_db.upsert(employee_id, "", emb_list)
+    vector_db.upsert(employee_id, employee_name, emb_list)
 
     return True
 
@@ -507,11 +568,11 @@ async def find_employee_by_embedding(embedding, threshold: float = MIN_MATCH_SIM
     
     # 2. Search Qdrant
     qdrant = QdrantDB()
-    hits = await qdrant.search(embedding_list)
+    hits = await qdrant.search(embedding_list, threshold=threshold)
     
     # 3. Block if the score exceeds the threshold
-    if hits and hits[0].score >= threshold:
-        emp_id = hits[0].payload.get("employee_id")
+    if hits and hits.get("score", 0.0) >= threshold:
+        emp_id = hits.get("employee_id")
         
         # Look up the actual name of the duplicate person
         async with AsyncSessionLocal() as session:

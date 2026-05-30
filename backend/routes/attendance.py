@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Depends
 from pydantic import BaseModel
 import base64
 import numpy as np
@@ -17,8 +17,12 @@ from ..services.attendance import (
     log_attendance,
     fetch_logs,
     fetch_logs_for_employee,
+    create_manual_log,
+    update_log_status,
+    delete_log,
 )
 from ..services.vector_db import vector_db
+from ..auth import require_permission
 
 router = APIRouter()
 
@@ -398,3 +402,48 @@ async def get_employee_logs(employee_id: str):
             "message": f"No logs found for employee {employee_id}"
         })
     return logs
+
+
+# ── Manual Log Modification Routes ──────────────────────────────────────────
+
+class ManualLogRequest(BaseModel):
+    employee_id: str
+    status: str
+
+@router.post("/logs")
+async def manual_log(
+    request: ManualLogRequest,
+    _ = Depends(require_permission("can_modify_attendance"))
+):
+    try:
+        return await create_manual_log(request.employee_id.strip(), request.status.strip())
+    except ValueError as e:
+        raise HTTPException(400, detail={"code": "INVALID_EMPLOYEE", "message": str(e)})
+    except Exception as e:
+        raise HTTPException(500, detail={"code": "SERVER_ERROR", "message": str(e)})
+
+
+class UpdateLogRequest(BaseModel):
+    status: str
+
+@router.put("/logs/{log_id}")
+async def update_log(
+    log_id: str,
+    request: UpdateLogRequest,
+    _ = Depends(require_permission("can_modify_attendance"))
+):
+    success = await update_log_status(log_id, request.status.strip())
+    if not success:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log with ID {log_id} not found."})
+    return {"status": "success", "message": "Log updated successfully."}
+
+
+@router.delete("/logs/{log_id}")
+async def delete_log_route(
+    log_id: str,
+    _ = Depends(require_permission("can_modify_attendance"))
+):
+    success = await delete_log(log_id)
+    if not success:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log with ID {log_id} not found."})
+    return {"status": "success", "message": "Log deleted successfully."}

@@ -160,7 +160,7 @@ function SuperDashboard({ setUser }) {
           <button onClick={handleLogout} className={styles.logoutBtn}>Logout</button>
         </div>
 
-        <AttendanceDashboard />
+        <AttendanceDashboard canModify={true} />
 
         {/* Search Card */}
         <div className={styles.card}>

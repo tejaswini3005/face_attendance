@@ -343,12 +343,12 @@ async def register(
         axis=0
     )
 
-    final_embedding = (
+    averaged_embedding = (
         summed / np.linalg.norm(summed)
     ).tolist()
 
     existing = await find_employee_by_embedding(
-        final_embedding
+        averaged_embedding
     )
 
     if existing:
@@ -360,10 +360,13 @@ async def register(
             f"({existing['employee_id']})"
         )
 
+    # Save multiple templates: averaged center template first, followed by all individual templates
+    all_templates = [averaged_embedding] + [emb.tolist() if hasattr(emb, "tolist") else list(emb) for emb in embeddings]
+
     await register_employee(
         employee_id,
         name,
-        final_embedding,
+        all_templates,
         current_user["id"]
     )
 
@@ -587,9 +590,12 @@ async def update_face(
             f"{existing_employee['name']}."
         )
 
+    # Save multiple templates: robust averaged template first, followed by all individual templates
+    all_templates = [robust_embedding] + [emb.tolist() if hasattr(emb, "tolist") else list(emb) for emb in embeddings_list]
+
     success = await update_employee_embedding(
         emp_id,
-        robust_embedding
+        all_templates
     )
 
     if not success:

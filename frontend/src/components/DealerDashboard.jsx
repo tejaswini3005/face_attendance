@@ -8,6 +8,8 @@ import { useEmployees } from "../hooks/useEmployees";
 import api, { clearAuth, extractError } from "../api";
 import styles from "./DealerDashboard.module.css";
 import ReportsPanel from "./ReportsPanel";
+import AttendanceDashboard from "./AttendanceDashboard";
+import AdminControlsPanel from "./AdminControlsPanel";
 /* ─────────────────────────────────────────────
    Verification Mode Constants
 ───────────────────────────────────────────── */
@@ -158,7 +160,7 @@ function AttendanceVerifier() {
       <p className={styles.modeDesc}>
         {mode === MODE_LMS
           ? "Enter your LMS ID, activate the camera, then capture to verify."
-          : "Capture face directly — system searches the vector database automatically (≥ 90% similarity)."}
+          : "Capture face directly — system searches the vector database automatically (using optimized matching)."}
       </p>
 
       {/* LMS Input (Mode 1 only) */}
@@ -386,6 +388,36 @@ function DealerDashboard({ setUser }) {
     );
   }
 
+  // ---- Attendance mode ----
+  if (mode === "attendance") {
+    return (
+      <div className={styles.screen}>
+        <div className={styles.screenContainer}>
+          <div className={styles.screenHeader}>
+            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <h2>Modify Attendance</h2>
+          </div>
+          <AttendanceDashboard canModify={can("modify_attendance")} />
+        </div>
+      </div>
+    );
+  }
+
+  // ---- Admin Controls mode ----
+  if (mode === "admin") {
+    return (
+      <div className={styles.screen}>
+        <div className={styles.screenContainer}>
+          <div className={styles.screenHeader}>
+            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <h2>System Admin Controls</h2>
+          </div>
+          <AdminControlsPanel />
+        </div>
+      </div>
+    );
+  }
+
   // ---- Main menu ----
   return (
     <div className={styles.dashboard}>
@@ -419,6 +451,11 @@ function DealerDashboard({ setUser }) {
           {can("modify_attendance") && (
             <button onClick={() => setMode("attendance")} className={styles.menuCard}>
               ✏️ Modify Attendance
+            </button>
+          )}
+          {can("admin_controls") && (
+            <button onClick={() => setMode("admin")} className={styles.menuCard}>
+              👑 Admin Controls
             </button>
           )}
         </div>

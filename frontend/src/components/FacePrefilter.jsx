@@ -65,7 +65,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
               videoReadyRef.current = true;
               setCameraActive(true);
               setCaptureEnabled(true);
-              setStatus('Camera ready – Capture Image 1/2 (face straight)');
+              setStatus('Camera ready – Capture Image 1/3 (face straight)');
             } else {
               setCamError('Could not obtain video frame size.');
               setStatus('Camera error');
@@ -76,7 +76,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
         videoReadyRef.current = true;
         setCameraActive(true);
         setCaptureEnabled(true);
-        setStatus('Camera ready – Capture Image 1/2 (face straight)');
+        setStatus('Camera ready – Capture Image 1/3 (face straight)');
       }, { once: true });
 
       video.addEventListener('error', (e) => {
@@ -142,10 +142,13 @@ const FacePrefilter = ({ onCaptureReady }) => {
         setCaptureCount(newCount);
 
         if (newCount === 1) {
-          setStatus('✅ Image 1/2 captured! Now tilt or turn your face slightly');
+          setStatus('✅ Image 1/3 captured! Now tilt or turn your face slightly (different angle)');
           setCaptureEnabled(true);
         } else if (newCount === 2) {
-          setStatus('✅ All 2 images captured! Processing...');
+          setStatus('✅ Image 2/3 captured! Smile, or change lighting/glasses if desired');
+          setCaptureEnabled(true);
+        } else if (newCount === 3) {
+          setStatus('✅ All 3 images captured! Processing...');
           setCaptureEnabled(false);
           setTimeout(async () => {
             try {
@@ -196,9 +199,9 @@ const FacePrefilter = ({ onCaptureReady }) => {
         ) : (
           <button onClick={stopCamera} className={styles.actionBtn}>Stop Camera</button>
         )}
-        {captureEnabled && captureCount < 2 && (
+        {captureEnabled && captureCount < 3 && (
           <button onClick={capture} className={styles.captureBtn}>
-            Capture {captureCount + 1}/2
+            Capture {captureCount + 1}/3
           </button>
         )}
       </div>
@@ -207,10 +210,10 @@ const FacePrefilter = ({ onCaptureReady }) => {
         {captureCount > 0 && (
           <div style={{ textAlign: 'center', marginBottom: '10px' }}>
             <span style={{ fontSize: '0.9rem', color: '#666' }}>
-              Progress: {captureCount} / 2 images captured
+              Progress: {captureCount} / 3 images captured
             </span>
             <div style={{ display: 'flex', justifyContent: 'center', gap: '5px', marginTop: '5px' }}>
-              {[1, 2].map((num) => (
+              {[1, 2, 3].map((num) => (
                 <div
                   key={num}
                   style={{

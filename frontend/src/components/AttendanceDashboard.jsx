@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import StatusBanner from "./common/StatusBanner";
 import Spinner from "./common/Spinner";
 import { useAttendance } from "../hooks/useAttendance";
+import api, { extractError } from "../api";
 import styles from "./AttendanceDashboard.module.css";
 
 function fmtTimestamp(ts) {
@@ -50,19 +51,42 @@ function StatCard({ value, label, accent }) {
   );
 }
 
-function LogRow({ log }) {
+function LogRow({ log, canModify, onStatusChange, onDelete }) {
   return (
     <tr className={styles.tr}>
       <td className={styles.tdMono}>{log.employee_id}</td>
       <td>{fmtTimestamp(log.timestamp)}</td>
       <td>
-        <StatusBadge status={log.status} />
+        {canModify ? (
+          <select
+            value={log.status}
+            onChange={(e) => onStatusChange(log.id, e.target.value)}
+            className={styles.inlineSelect}
+          >
+            <option value="present">Present</option>
+            <option value="late">Late</option>
+            <option value="absent">Absent</option>
+          </select>
+        ) : (
+          <StatusBadge status={log.status} />
+        )}
       </td>
+      {canModify && (
+        <td style={{ textAlign: "right" }}>
+          <button
+            onClick={() => onDelete(log.id)}
+            className={styles.deleteLogBtn}
+            title="Delete record"
+          >
+            🗑️
+          </button>
+        </td>
+      )}
     </tr>
   );
 }
 
-function LogTable({ logs }) {
+function LogTable({ logs, canModify, onStatusChange, onDelete }) {
   return (
     <div className={styles.tableResponsive}>
       <table className={styles.table}>
@@ -71,11 +95,18 @@ function LogTable({ logs }) {
             <th>Employee ID</th>
             <th>Timestamp</th>
             <th>Status</th>
+            {canModify && <th style={{ textAlign: "right" }}>Action</th>}
           </tr>
         </thead>
         <tbody>
           {logs.map((log) => (
-            <LogRow key={`${log.employee_id}-${log.timestamp}`} log={log} />
+            <LogRow
+              key={`${log.employee_id}-${log.timestamp}`}
+              log={log}
+              canModify={canModify}
+              onStatusChange={onStatusChange}
+              onDelete={onDelete}
+            />
           ))}
         </tbody>
       </table>
@@ -83,7 +114,7 @@ function LogTable({ logs }) {
   );
 }
 
-function MonthlyView({ groupedLogs }) {
+function MonthlyView({ groupedLogs, canModify, onStatusChange, onDelete }) {
   const months = Object.keys(groupedLogs).sort().reverse();
   const [openMonth, setOpenMonth] = useState(months[0] ?? null);
 
@@ -113,7 +144,14 @@ function MonthlyView({ groupedLogs }) {
               </div>
             </button>
 
-            {isOpen && <LogTable logs={rows} />}
+            {isOpen && (
+              <LogTable
+                logs={rows}
+                canModify={canModify}
+                onStatusChange={onStatusChange}
+                onDelete={onDelete}
+              />
+            )}
           </div>
         );
       })}
@@ -130,7 +168,7 @@ function EmptyState({ message }) {
   );
 }
 
-export default function AttendanceDashboard() {
+export default function AttendanceDashboard({ canModify }) {
   const {
     logs,
     employeeLogs,
@@ -148,6 +186,11 @@ export default function AttendanceDashboard() {
   const [dateFilter, setDateFilter] = useState("");
   const [empIdInput, setEmpIdInput] = useState("");
   const [showMonthly, setShowMonthly] = useState(false);
+
+  // Manual log form states
+  const [manualEmpId, setManualEmpId] = useState("");
+  const [manualStatus, setManualStatus] = useState("present");
+  const [manualMsg, setManualMsg] = useState("");
 
   useEffect(() => {
     fetchLogs();
@@ -202,6 +245,52 @@ export default function AttendanceDashboard() {
     setShowMonthly(false);
   };
 
+  // CRUD operation handlers
+  const handleStatusChange = async (logId, newStatus) => {
+    try {
+      await api.put(`/attendance/logs/${logId}`, { status: newStatus });
+      fetchLogs();
+      if (view === "employee" && empIdInput.trim()) {
+        fetchEmployeeLogs(empIdInput.trim());
+      }
+    } catch (err) {
+      setError(extractError(err));
+    }
+  };
+
+  const handleDeleteLog = async (logId) => {
+    if (!window.confirm("Are you sure you want to permanently delete this attendance record?")) return;
+    try {
+      await api.delete(`/attendance/logs/${logId}`);
+      fetchLogs();
+      if (view === "employee" && empIdInput.trim()) {
+        fetchEmployeeLogs(empIdInput.trim());
+      }
+    } catch (err) {
+      setError(extractError(err));
+    }
+  };
+
+  const handleManualLogSubmit = async (e) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(manualEmpId)) {
+      setManualMsg("❌ LMS ID must be exactly 6 digits.");
+      return;
+    }
+    try {
+      await api.post("/attendance/logs", { employee_id: manualEmpId, status: manualStatus });
+      setManualMsg("✅ Attendance manually logged successfully!");
+      setManualEmpId("");
+      fetchLogs();
+      if (view === "employee" && empIdInput.trim()) {
+        fetchEmployeeLogs(empIdInput.trim());
+      }
+      setTimeout(() => setManualMsg(""), 3000);
+    } catch (err) {
+      setManualMsg(`❌ Failed: ${extractError(err)}`);
+    }
+  };
+
   return (
     <section className={styles.wrapper}>
       <div className={styles.sectionHeader}>
@@ -239,6 +328,47 @@ export default function AttendanceDashboard() {
       </div>
 
       <StatusBanner message={error} onDismiss={() => setError("")} />
+
+      {/* Manual Entry Form Card */}
+      {canModify && (
+        <div className={styles.manualFormCard}>
+          <h4 className={styles.manualFormTitle}>✏️ Log Manual Attendance</h4>
+          <form onSubmit={handleManualLogSubmit} className={styles.manualForm}>
+            <div className={styles.manualInputGroup}>
+              <label className={styles.label}>6-Digit LMS ID</label>
+              <input
+                type="text"
+                placeholder="e.g. 123456"
+                maxLength="6"
+                value={manualEmpId}
+                onChange={(e) => setManualEmpId(e.target.value.replace(/\D/g, ""))}
+                className={styles.input}
+                required
+              />
+            </div>
+            <div className={styles.manualInputGroup}>
+              <label className={styles.label}>Biometric Status</label>
+              <select
+                value={manualStatus}
+                onChange={(e) => setManualStatus(e.target.value)}
+                className={styles.select}
+              >
+                <option value="present">Present</option>
+                <option value="late">Late</option>
+                <option value="absent">Absent</option>
+              </select>
+            </div>
+            <button type="submit" className={styles.manualBtn}>
+              Log Attendance
+            </button>
+          </form>
+          {manualMsg && (
+            <p style={{ marginTop: "10px", fontSize: "0.85rem", fontWeight: "600", color: manualMsg.startsWith("❌") ? "#b91c1c" : "#15803d", margin: "10px 0 0 0" }}>
+              {manualMsg}
+            </p>
+          )}
+        </div>
+      )}
 
       {view === "all" && (
         <>
@@ -284,11 +414,21 @@ export default function AttendanceDashboard() {
               <Spinner /> Loading records…
             </div>
           ) : showMonthly ? (
-            <MonthlyView groupedLogs={monthlyAll} />
+            <MonthlyView
+              groupedLogs={monthlyAll}
+              canModify={canModify}
+              onStatusChange={handleStatusChange}
+              onDelete={handleDeleteLog}
+            />
           ) : filteredLogs.length === 0 ? (
             <EmptyState message="No records found." />
           ) : (
-            <LogTable logs={filteredLogs} />
+            <LogTable
+              logs={filteredLogs}
+              canModify={canModify}
+              onStatusChange={handleStatusChange}
+              onDelete={handleDeleteLog}
+            />
           )}
         </>
       )}
@@ -353,9 +493,19 @@ export default function AttendanceDashboard() {
               </div>
 
               {showMonthly ? (
-                <MonthlyView groupedLogs={monthlyEmp} />
+                <MonthlyView
+                  groupedLogs={monthlyEmp}
+                  canModify={canModify}
+                  onStatusChange={handleStatusChange}
+                  onDelete={handleDeleteLog}
+                />
               ) : (
-                <LogTable logs={employeeLogs} />
+                <LogTable
+                  logs={employeeLogs}
+                  canModify={canModify}
+                  onStatusChange={handleStatusChange}
+                  onDelete={handleDeleteLog}
+                />
               )}
             </>
           ) : (
