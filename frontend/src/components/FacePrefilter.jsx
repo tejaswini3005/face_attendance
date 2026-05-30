@@ -1,7 +1,7 @@
 // src/components/FacePrefilter.jsx
-import React, { useRef, useState, useEffect, useCallback } from 'react';
-import styles from './FacePrefilter.module.css';
-import BrightnessFlash from './BrightnessFlash';
+import React, { useRef, useState, useEffect, useCallback } from "react";
+import styles from "./FacePrefilter.module.css";
+import BrightnessFlash from "./BrightnessFlash";
 
 const FacePrefilter = ({ onCaptureReady }) => {
   const videoRef = useRef(null);
@@ -9,17 +9,24 @@ const FacePrefilter = ({ onCaptureReady }) => {
   const mountedRef = useRef(true);
   const videoReadyRef = useRef(false);
 
+  //chinmay : one new ref
+  const captureTimeoutRef = useRef(null);
+
   const [status, setStatus] = useState('Press "Start Camera"');
-  const [camError, setCamError] = useState('');
+  const [camError, setCamError] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
   const [isBrightening, setIsBrightening] = useState(false);
   const [captureEnabled, setCaptureEnabled] = useState(false);
   const [captureCount, setCaptureCount] = useState(0);
   const [capturedImages, setCapturedImages] = useState([]);
 
+  //chinmay: adding 2 states here
+  const [captureIndicator, setCaptureIndicator] = useState(false);
+  const [isCapturingSequence, setIsCapturingSequence] = useState(false);
+
   const stopVideoTracks = () => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
   };
@@ -32,10 +39,21 @@ const FacePrefilter = ({ onCaptureReady }) => {
     }
   };
 
+  //chinmay : added new function
+  const showCaptureIndicator = () => {
+    setCaptureIndicator(true);
+
+    setTimeout(() => {
+      if (mountedRef.current) {
+        setCaptureIndicator(false);
+      }
+    }, 350);
+  };
+
   const startCamera = useCallback(async () => {
     if (!mountedRef.current) return;
-    setCamError('');
-    setStatus('Requesting camera…');
+    setCamError("");
+    setStatus("Requesting camera…");
     setCaptureEnabled(false);
     videoReadyRef.current = false;
 
@@ -44,7 +62,11 @@ const FacePrefilter = ({ onCaptureReady }) => {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: "user",
+        },
       });
       streamRef.current = stream;
       const video = videoRef.current;
@@ -53,35 +75,39 @@ const FacePrefilter = ({ onCaptureReady }) => {
       video.srcObject = stream;
       video.muted = true;
       video.playsInline = true;
-      video.style.width = '100%';
-      video.style.height = 'auto';
+      video.style.width = "100%";
+      video.style.height = "auto";
 
-      video.addEventListener('playing', () => {
-        if (!mountedRef.current) return;
-        if (video.videoWidth === 0 || video.videoHeight === 0) {
-          setStatus('Video stream empty – retrying…');
-          setTimeout(() => {
-            if (video.videoWidth > 0 && video.videoHeight > 0) {
-              videoReadyRef.current = true;
-              setCameraActive(true);
-              setCaptureEnabled(true);
-              setStatus('Camera ready – Capture Image 1/3 (face straight)');
-            } else {
-              setCamError('Could not obtain video frame size.');
-              setStatus('Camera error');
-            }
-          }, 500);
-          return;
-        }
-        videoReadyRef.current = true;
-        setCameraActive(true);
-        setCaptureEnabled(true);
-        setStatus('Camera ready – Capture Image 1/3 (face straight)');
-      }, { once: true });
+      video.addEventListener(
+        "playing",
+        () => {
+          if (!mountedRef.current) return;
+          if (video.videoWidth === 0 || video.videoHeight === 0) {
+            setStatus("Video stream empty – retrying…");
+            setTimeout(() => {
+              if (video.videoWidth > 0 && video.videoHeight > 0) {
+                videoReadyRef.current = true;
+                setCameraActive(true);
+                setCaptureEnabled(true);
+                setStatus('Camera ready – click "Capture"');
+              } else {
+                setCamError("Could not obtain video frame size.");
+                setStatus("Camera error");
+              }
+            }, 500);
+            return;
+          }
+          videoReadyRef.current = true;
+          setCameraActive(true);
+          setCaptureEnabled(true);
+          setStatus('Camera ready – click "Capture"');
+        },
+        { once: true },
+      );
 
-      video.addEventListener('error', (e) => {
-        setCamError('Video playback error');
-        setStatus('Camera error');
+      video.addEventListener("error", (e) => {
+        setCamError("Video playback error");
+        setStatus("Camera error");
         console.error(e);
       });
 
@@ -89,7 +115,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
     } catch (err) {
       console.error(err);
       setCamError(`Camera error: ${err.message}`);
-      setStatus('Camera unavailable');
+      setStatus("Camera unavailable");
     }
   }, []);
 
@@ -101,74 +127,101 @@ const FacePrefilter = ({ onCaptureReady }) => {
     videoReadyRef.current = false;
     setCaptureCount(0);
     setCapturedImages([]);
-    setStatus('Camera stopped');
+    setStatus("Camera stopped");
   };
 
-  const capture = () => {
+  const captureSingleImage = async () => {
     const video = videoRef.current;
-    if (!videoReadyRef.current || video.readyState < 2 || video.videoWidth === 0) {
-      setStatus('Camera not ready. Please wait.');
-      return;
+
+    if (
+      !videoReadyRef.current ||
+      video.readyState < 2 ||
+      video.videoWidth === 0
+    ) {
+      throw new Error("Camera not ready");
     }
 
-    // Brightness flash effect
     setIsBrightening(true);
-    setCaptureEnabled(false);
 
-    setTimeout(() => {
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      const pixel = ctx.getImageData(10, 10, 1, 1).data;
-      console.log('Pixel at (10,10):', pixel);
-
-      if (pixel[0] === 0 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 0) {
-        console.warn("⚠️ WARNING: Canvas read returned [0,0,0,0]. Your browser's Privacy Shields or Canvas Anti-Fingerprinting is blocking image capture!");
-      }
-
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      console.log('Data URL length:', dataUrl.length);
-
-      // Restore brightness smoothly
+    return new Promise((resolve) => {
       setTimeout(() => {
-        setIsBrightening(false);
+        const canvas = document.createElement("canvas");
 
-        const newCaptures = [...capturedImages, dataUrl];
-        setCapturedImages(newCaptures);
-        const newCount = captureCount + 1;
-        setCaptureCount(newCount);
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
 
-        if (newCount === 1) {
-          setStatus('✅ Image 1/3 captured! Now tilt or turn your face slightly (different angle)');
-          setCaptureEnabled(true);
-        } else if (newCount === 2) {
-          setStatus('✅ Image 2/3 captured! Smile, or change lighting/glasses if desired');
-          setCaptureEnabled(true);
-        } else if (newCount === 3) {
-          setStatus('✅ All 3 images captured! Processing...');
-          setCaptureEnabled(false);
-          setTimeout(async () => {
-            try {
-              console.log('=== CALLING onCaptureReady ===');
-              await onCaptureReady(newCaptures);
-              console.log('=== onCaptureReady SUCCESS ===');
-            } catch (err) {
-              console.error('=== onCaptureReady FAILED ===');
-              console.error(err);
-            }
-          }, 500);
-        }
-      }, 400);
-    }, 300);
+        const ctx = canvas.getContext("2d", {
+          willReadFrequently: true,
+        });
+
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.95);
+
+        // blinking indicator
+        showCaptureIndicator();
+
+        setTimeout(() => {
+          setIsBrightening(false);
+          resolve(dataUrl);
+        }, 150);
+      }, 200);
+    });
+  };
+
+  const capture = async () => {
+    if (isCapturingSequence) return;
+
+    try {
+      setIsCapturingSequence(true);
+      setCaptureEnabled(false);
+
+      setStatus("Capturing image 1 of 2...");
+
+      // FIRST IMAGE
+      const firstImage = await captureSingleImage();
+
+      setCapturedImages([firstImage]);
+      setCaptureCount(1);
+
+      setStatus("Capturing image 2 automatically...");
+
+      // WAIT 1 SECOND
+      await new Promise((resolve) => {
+        captureTimeoutRef.current = setTimeout(resolve, 1000);
+      });
+
+      // SECOND IMAGE
+      const secondImage = await captureSingleImage();
+
+      const finalImages = [firstImage, secondImage];
+
+      setCapturedImages(finalImages);
+      setCaptureCount(2);
+
+      setStatus("✅ Both images captured successfully!");
+
+      setTimeout(() => {
+        onCaptureReady(finalImages);
+      }, 300);
+    } catch (err) {
+      console.error(err);
+
+      setStatus("Capture failed. Please try again.");
+
+      setCaptureEnabled(true);
+    } finally {
+      setIsCapturingSequence(false);
+    }
   };
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (captureTimeoutRef.current) {
+        clearTimeout(captureTimeoutRef.current);
+      }
       stopVideoTracks();
       resetVideoElement();
     };
@@ -190,38 +243,59 @@ const FacePrefilter = ({ onCaptureReady }) => {
             muted
             className={styles.video}
           />
+          {captureIndicator && (
+            <div className={styles.captureIndicator}>
+              <div className={styles.captureDot}></div>
+              <span>Captured</span>
+            </div>
+          )}
         </div>
       )}
 
       <div className={styles.controls}>
         {!cameraActive ? (
-          <button onClick={startCamera} className={styles.actionBtn}>Start Camera</button>
+          <button onClick={startCamera} className={styles.actionBtn}>
+            Start Camera
+          </button>
         ) : (
-          <button onClick={stopCamera} className={styles.actionBtn}>Stop Camera</button>
+          <button onClick={stopCamera} className={styles.actionBtn}>
+            Stop Camera
+          </button>
         )}
-        {captureEnabled && captureCount < 3 && (
-          <button onClick={capture} className={styles.captureBtn}>
-            Capture {captureCount + 1}/3
+        {captureEnabled && captureCount < 2 && (
+          <button
+            onClick={capture}
+            className={styles.captureBtn}
+            disabled={isCapturingSequence}
+          >
+            {isCapturingSequence ? "Capturing..." : "Capture"}
           </button>
         )}
       </div>
 
       <div className={styles.captureProgress}>
         {captureCount > 0 && (
-          <div style={{ textAlign: 'center', marginBottom: '10px' }}>
-            <span style={{ fontSize: '0.9rem', color: '#666' }}>
-              Progress: {captureCount} / 3 images captured
+          <div style={{ textAlign: "center", marginBottom: "10px" }}>
+            <span style={{ fontSize: "0.9rem", color: "#666" }}>
+              Progress: {captureCount} / 2 images captured
             </span>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '5px', marginTop: '5px' }}>
-              {[1, 2, 3].map((num) => (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "center",
+                gap: "5px",
+                marginTop: "5px",
+              }}
+            >
+              {[1, 2].map((num) => (
                 <div
                   key={num}
                   style={{
-                    width: '20px',
-                    height: '20px',
-                    borderRadius: '50%',
-                    backgroundColor: captureCount >= num ? '#4CAF50' : '#ddd',
-                    transition: 'background-color 0.3s',
+                    width: "20px",
+                    height: "20px",
+                    borderRadius: "50%",
+                    backgroundColor: captureCount >= num ? "#4CAF50" : "#ddd",
+                    transition: "background-color 0.3s",
                   }}
                 />
               ))}

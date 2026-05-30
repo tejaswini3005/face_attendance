@@ -9,7 +9,7 @@ import api, { clearAuth, extractError } from "../api";
 import styles from "./DealerDashboard.module.css";
 import ReportsPanel from "./ReportsPanel";
 import AttendanceDashboard from "./AttendanceDashboard";
-import AdminControlsPanel from "./AdminControlsPanel";
+
 /* ─────────────────────────────────────────────
    Verification Mode Constants
 ───────────────────────────────────────────── */
@@ -41,25 +41,25 @@ function AttendanceVerifier() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
-  const setVideoRef = useCallback((node) => {
-    videoRef.current = node;
-    if (node && streamRef.current) {
-      node.srcObject = streamRef.current;
-    }
-  }, []);
-
   const startCamera = useCallback(async () => {
     setCamError("");
     setResult(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: {
+          facingMode: "user",
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
       });
       streamRef.current = stream;
-      setCameraActive(true);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        await new Promise((resolve) => {
+          videoRef.current.onloadedmetadata = resolve;
+        });
       }
+      setCameraActive(true);
     } catch {
       setCamError("Camera access denied or unavailable.");
     }
@@ -84,39 +84,66 @@ function AttendanceVerifier() {
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
+  // chinmay : optimised capture and verify function 
   const captureAndVerify = async () => {
-    if (!videoRef.current) return;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (!videoRef.current || capturing) return;
+
     setCapturing(true);
     setResult(null);
 
     const video = videoRef.current;
+
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-    canvas.getContext("2d").drawImage(video, 0, 0);
+
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+
+    const ctx = canvas.getContext("2d");
+
+    // SINGLE IMAGE CAPTURE
+    ctx.drawImage(video, 0, 0);
 
     try {
       let res;
+
+      // LMS Verification
       if (mode === MODE_LMS) {
         const b64 = canvas.toDataURL("image/jpeg", 0.95);
+
         res = await api.post("/attendance/verify", {
           employee_id: lmsInput.trim(),
           image: b64,
+          capture_timestamp: new Date().toISOString(),
+          capture_mode: "single_image_verification",
         });
       } else {
+        // AUTO SEARCH VERIFICATION
         const blob = await new Promise((resolve) =>
-          canvas.toBlob(resolve, "image/jpeg", 0.95)
+          canvas.toBlob(resolve, "image/jpeg", 0.95),
         );
+
         const fd = new FormData();
-        fd.append("file", blob, "capture.jpg");
+
+        fd.append("file", blob, "verification_capture.jpg");
+
+        fd.append("capture_timestamp", new Date().toISOString());
+
+        fd.append("capture_mode", "single_image_verification");
+
         res = await api.post("/attendance/auto-search", fd);
       }
+
       stopCamera();
-      setResult({ success: true, ...res.data });
+
+      setResult({
+        success: true,
+        ...res.data,
+      });
     } catch (err) {
       const detail = err?.response?.data?.detail;
+
       const msg = safeErrorMsg(detail) || err?.message || "Verification failed";
+
       setResult({ error: msg });
     } finally {
       setCapturing(false);
@@ -160,7 +187,7 @@ function AttendanceVerifier() {
       <p className={styles.modeDesc}>
         {mode === MODE_LMS
           ? "Enter your LMS ID, activate the camera, then capture to verify."
-          : "Capture face directly — system searches the vector database automatically (using optimized matching)."}
+          : "Capture face directly — system searches the vector database automatically (≥ 90% similarity)."}
       </p>
 
       {/* LMS Input (Mode 1 only) */}
@@ -192,7 +219,13 @@ function AttendanceVerifier() {
       {cameraActive && !result && (
         <div className={styles.cameraPortal}>
           <div className={styles.videoWrapper}>
-            <video ref={setVideoRef} autoPlay muted playsInline className={styles.video} />
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className={styles.video}
+            />
             <div className={styles.videoOverlay} />
             <div className={styles.focusFrame} />
           </div>
@@ -203,7 +236,9 @@ function AttendanceVerifier() {
               disabled={capturing}
             >
               {capturing ? (
-                <><span className={styles.captureSpinner} /> Verifying…</>
+                <>
+                  <span className={styles.captureSpinner} /> Verifying…
+                </>
               ) : (
                 "📸 Capture & Verify"
               )}
@@ -217,7 +252,9 @@ function AttendanceVerifier() {
 
       {/* Result */}
       {result && (
-        <div className={`${styles.resultCard} ${result.error ? styles.resultError : styles.resultSuccess}`}>
+        <div
+          className={`${styles.resultCard} ${result.error ? styles.resultError : styles.resultSuccess}`}
+        >
           {result.error ? (
             <>
               <span className={styles.resultIcon}>❌</span>
@@ -230,21 +267,31 @@ function AttendanceVerifier() {
             <>
               <span className={styles.resultIcon}>✅</span>
               <div className={styles.resultInfo}>
-                <strong>{result.message || "Attendance Marked Successfully"}</strong>
+                <strong>
+                  {result.message || "Attendance Marked Successfully"}
+                </strong>
                 <table className={styles.resultTable}>
                   <tbody>
                     <tr>
                       <td>👤 Name</td>
-                      <td><strong>{result.employee_name}</strong></td>
+                      <td>
+                        <strong>{result.employee_name}</strong>
+                      </td>
                     </tr>
                     <tr>
                       <td>🪪 LMS ID</td>
-                      <td><strong>{result.lms_id || result.employee_id}</strong></td>
+                      <td>
+                        <strong>{result.lms_id || result.employee_id}</strong>
+                      </td>
                     </tr>
                     {result.similarity != null && (
                       <tr>
                         <td>📊 Similarity</td>
-                        <td><strong>{(result.similarity * 100).toFixed(1)}%</strong></td>
+                        <td>
+                          <strong>
+                            {(result.similarity * 100).toFixed(1)}%
+                          </strong>
+                        </td>
                       </tr>
                     )}
                   </tbody>
@@ -252,7 +299,9 @@ function AttendanceVerifier() {
               </div>
             </>
           )}
-          <button className={styles.retryBtn} onClick={handleRetry}>Try Again</button>
+          <button className={styles.retryBtn} onClick={handleRetry}>
+            Try Again
+          </button>
         </div>
       )}
     </div>
@@ -265,8 +314,13 @@ function AttendanceVerifier() {
 function DealerDashboard({ setUser }) {
   const [mode, setMode] = useState(null);
   const {
-    employees, loading, error, setError,
-    fetchEmployees, updateEmployeeName, deleteEmployee,
+    employees,
+    loading,
+    error,
+    setError,
+    fetchEmployees,
+    updateEmployeeName,
+    deleteEmployee,
   } = useEmployees();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
@@ -275,7 +329,8 @@ function DealerDashboard({ setUser }) {
   const [permissions, setPermissions] = useState([]);
 
   useEffect(() => {
-    api.get("/my-permissions")
+    api
+      .get("/my-permissions")
       .then((res) => setPermissions(res.data.permissions))
       .catch(() => setPermissions([]));
   }, []);
@@ -308,7 +363,7 @@ function DealerDashboard({ setUser }) {
   const filteredEmployees = employees.filter(
     (emp) =>
       emp.name.toLowerCase().includes(search.toLowerCase()) ||
-      emp.employee_id.includes(search)
+      emp.employee_id.includes(search),
   );
 
   // ---- Verify mode ----
@@ -317,7 +372,9 @@ function DealerDashboard({ setUser }) {
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>
+              ‹
+            </button>
             <h2>Verify Attendance</h2>
           </div>
           <StatusBanner message={status} onDismiss={() => setStatus("")} />
@@ -333,10 +390,15 @@ function DealerDashboard({ setUser }) {
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>
+              ‹
+            </button>
             <h2>Register New</h2>
           </div>
-          <RegisterEmployeeForm onRegister={handleRegister} onCancel={() => setMode(null)} />
+          <RegisterEmployeeForm
+            onRegister={handleRegister}
+            onCancel={() => setMode(null)}
+          />
         </div>
       </div>
     );
@@ -348,7 +410,9 @@ function DealerDashboard({ setUser }) {
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>
+              ‹
+            </button>
             <h2>Manage Employees</h2>
           </div>
           <input
@@ -360,7 +424,9 @@ function DealerDashboard({ setUser }) {
           />
           <StatusBanner message={status} onDismiss={() => setStatus("")} />
           {loading ? (
-            <div className={styles.loadingText}><Spinner /> Loading…</div>
+            <div className={styles.loadingText}>
+              <Spinner /> Loading…
+            </div>
           ) : (
             <EmployeeTable
               employees={filteredEmployees}
@@ -379,7 +445,9 @@ function DealerDashboard({ setUser }) {
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>
+              ‹
+            </button>
             <h2>Attendance Reports</h2>
           </div>
           <ReportsPanel />
@@ -394,25 +462,12 @@ function DealerDashboard({ setUser }) {
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
           <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
+            <button onClick={() => setMode(null)} className={styles.backButton}>
+              ‹
+            </button>
             <h2>Modify Attendance</h2>
           </div>
           <AttendanceDashboard canModify={can("modify_attendance")} />
-        </div>
-      </div>
-    );
-  }
-
-  // ---- Admin Controls mode ----
-  if (mode === "admin") {
-    return (
-      <div className={styles.screen}>
-        <div className={styles.screenContainer}>
-          <div className={styles.screenHeader}>
-            <button onClick={() => setMode(null)} className={styles.backButton}>‹</button>
-            <h2>System Admin Controls</h2>
-          </div>
-          <AdminControlsPanel />
         </div>
       </div>
     );
@@ -427,35 +482,44 @@ function DealerDashboard({ setUser }) {
             <h1>Dealer Dashboard</h1>
             <p>Attendance management</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutButton}>Logout</button>
+          <button onClick={handleLogout} className={styles.logoutButton}>
+            Logout
+          </button>
         </div>
         <div className={styles.menuGrid}>
           <button onClick={() => setMode("verify")} className={styles.menuCard}>
             ✅ Verify Attendance
           </button>
           {can("add_employee") && (
-            <button onClick={() => setMode("register")} className={styles.menuCard}>
+            <button
+              onClick={() => setMode("register")}
+              className={styles.menuCard}
+            >
               ➕ Register New
             </button>
           )}
           {(can("delete_employee") || can("update_face_id")) && (
-            <button onClick={() => setMode("manage")} className={styles.menuCard}>
+            <button
+              onClick={() => setMode("manage")}
+              className={styles.menuCard}
+            >
               📋 Manage Employees
             </button>
           )}
           {can("access_reports") && (
-            <button onClick={() => setMode("reports")} className={styles.menuCard}>
+            <button
+              onClick={() => setMode("reports")}
+              className={styles.menuCard}
+            >
               📊 Reports
             </button>
           )}
           {can("modify_attendance") && (
-            <button onClick={() => setMode("attendance")} className={styles.menuCard}>
+            <button
+              onClick={() => setMode("attendance")}
+              className={styles.menuCard}
+            >
               ✏️ Modify Attendance
-            </button>
-          )}
-          {can("admin_controls") && (
-            <button onClick={() => setMode("admin")} className={styles.menuCard}>
-              👑 Admin Controls
             </button>
           )}
         </div>
