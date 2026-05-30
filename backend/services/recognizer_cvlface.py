@@ -51,6 +51,7 @@ class CVLFaceRecognizer:
             (src_pts.max(axis=0) - src_pts.min(axis=0)).min() > 5  # min 5px spread
         )
         
+        print(f"[ALIGN] valid={valid}, src_pts={src_pts}")
         if not valid:
             # Keypoints are unreliable, use simple resize
             aligned = cv2.resize(face_crop_bgr, (112, 112))
