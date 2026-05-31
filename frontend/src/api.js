@@ -7,13 +7,21 @@ const api = axios.create({
 });
 
 export const setAuth = (username, password) => {
-  const encoded = btoa(`${username}:${password}`);
-  api.defaults.headers.common["Authorization"] = `Basic ${encoded}`;
+  const token = btoa(`${username}:${password}`);
+  api.defaults.headers.common["Authorization"] = `Basic ${token}`;
+  sessionStorage.setItem("auth_token", token);
 };
 
 export const clearAuth = () => {
   delete api.defaults.headers.common["Authorization"];
+  sessionStorage.removeItem("auth_token");
 };
+
+// Restore auth on page load
+const savedToken = sessionStorage.getItem("auth_token");
+if (savedToken) {
+  api.defaults.headers.common["Authorization"] = `Basic ${savedToken}`;
+}
 
 // -------------------- ERROR HANDLING --------------------
 export const extractError = (err) => {

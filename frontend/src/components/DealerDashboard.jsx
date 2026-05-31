@@ -329,10 +329,21 @@ function DealerDashboard({ setUser }) {
   const [permissions, setPermissions] = useState([]);
 
   useEffect(() => {
-    api
-      .get("/my-permissions")
-      .then((res) => setPermissions(res.data.permissions))
-      .catch(() => setPermissions([]));
+    // Fetch permissions immediately
+    const fetchPermissions = () => {
+      api
+        .get("/my-permissions")
+        .then((res) => setPermissions(res.data.permissions))
+        .catch(() => setPermissions([]));
+    };
+
+    fetchPermissions();
+
+    // Re-fetch every 5 seconds automatically
+    const interval = setInterval(fetchPermissions, 5000);
+
+    
+    return () => clearInterval(interval);
   }, []);
 
   const can = (perm) => permissions.includes(perm);

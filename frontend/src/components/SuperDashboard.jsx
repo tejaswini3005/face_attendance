@@ -343,7 +343,7 @@ function SuperDashboard({ setUser }) {
                   <th>ID</th>
                   <th>Username</th>
                   <th>Role</th>
-                  <th>Permissions</th>
+                 
                   <th>Created</th>
                   <th></th>
                 </tr>
@@ -354,87 +354,7 @@ function SuperDashboard({ setUser }) {
                     <td>{u.id}</td>
                     <td>{u.username}</td>
                     <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                    <td>
-                      {u.role === "dealer" ? (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: "5px",
-                            fontSize: "0.85rem",
-                          }}
-                        >
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={u.permissions?.can_add_employee || false}
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_add_employee",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            Add Employees
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={
-                                u.permissions?.can_delete_employee || false
-                              }
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_delete_employee",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            Delete Employees
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={
-                                u.permissions?.can_view_all_logs || false
-                              }
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_view_all_logs",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            View Logs
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={
-                                u.permissions?.can_register_devices || false
-                              }
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_register_devices",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            Register Devices
-                          </label>
-                        </div>
-                      ) : (
-                        <span style={{ color: "#888" }}>All Access</span>
-                      )}
-                    </td>
+                   
                     <td>{new Date(u.created_at).toLocaleString()}</td>
                     <td>
                       <button
