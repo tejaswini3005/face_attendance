@@ -23,7 +23,7 @@ function Login({ setUser }) {
     setLoading(true);
     try {
       setAuth(username.trim(), password);
-      const response = await api.post('/login');
+      const response = await api.post('login');
       setUser(response.data);
       navigate(response.data.role === 'super' ? '/super' : '/dealer', { replace: true });
     } catch (err) {

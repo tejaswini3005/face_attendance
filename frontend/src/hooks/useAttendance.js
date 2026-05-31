@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import api, { extractError } from "../api";
 
 export function useAttendance() {
@@ -69,6 +69,12 @@ export function useAttendance() {
       uniqueDates: dates.size,
     };
   }, []);
+
+  useEffect(() => {
+    const handler = () => fetchLogs();
+    window.addEventListener("attendance:verified", handler);
+    return () => window.removeEventListener("attendance:verified", handler);
+  }, [fetchLogs]);
 
   return {
     logs,

@@ -39,8 +39,11 @@ export function RegisterEmployeeForm({ onRegister, onCancel, initialName = '' })
       console.log(`Submitting registration with ${imagesToProcess.length} images.`);
       await onRegister(formData);
       
-      setStatus('✅ Registration successful');
-      setTimeout(() => onCancel(), 1500);
+      setStatus(
+        "✅ Registration successful! You can register another employee.",
+      );
+      setLmsId("");
+      setName("");
     } catch (err) {
       setStatus(`❌ Registration failed: ${err.message || 'Unknown error'}`);
     } finally {

@@ -4,10 +4,14 @@ import FacePrefilter from './FacePrefilter';
 import styles from './FaceUpdateModal.module.css';
 
 export function FaceUpdateModal({ employeeId, onCapture, onClose }) {
-  const handleCapture = async (imageData) => {
-    const blob = await (await fetch(imageData)).blob();
+  const handleCapture = async (imagesArray) => {
     const formData = new FormData();
-    formData.append('files', blob, 'face.jpg');
+    const imagesToProcess = Array.isArray(imagesArray) ? imagesArray : [imagesArray];
+    for (let i = 0; i < imagesToProcess.length; i++) {
+      const res = await fetch(imagesToProcess[i]);
+      const blob = await res.blob();
+      formData.append('files', blob, `face_${i + 1}.jpg`);
+    }
     await onCapture(employeeId, formData);
     onClose();
   };

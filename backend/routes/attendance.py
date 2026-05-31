@@ -1,23 +1,35 @@
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import base64
 import numpy as np
 import cv2
 import uuid
 import time
+import io
 from typing import Optional, List
 
+from ..auth import require_permission, get_current_user
 from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks_with_origin
+from ..utils.alignment import get_face_landmarks
 from ..services.attendance import (
     verify_employee_face,
     identify_employee_face,
     log_attendance,
     fetch_logs,
     fetch_logs_for_employee,
+    create_manual_log,
+    update_log_status,
+    delete_log,
 )
+
+try:
+    import pandas as pd
+    _pandas_available = True
+except ImportError:
+    _pandas_available = False
 
 router = APIRouter()
 
@@ -28,8 +40,15 @@ router = APIRouter()
 
 class VerifyRequest(BaseModel):
     employee_id: Optional[str] = None
-    image: Optional[str] = None         # Single base64 image (backward compat)
-    images: Optional[List[str]] = None  # Multiple base64 images (3 recommended)
+    image: Optional[str] = None
+    images: Optional[List[str]] = None
+
+class ManualLogRequest(BaseModel):
+    employee_id: str
+    status: str
+
+class UpdateLogRequest(BaseModel):
+    status: str
 
 
 # ---------------------------------------------------------------------------
@@ -37,9 +56,6 @@ class VerifyRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
-    """Use YOLO keypoints if valid, then MediaPipe, then bbox-based estimation."""
-
-    # 1. Try YOLO keypoints
     if yolo_kpts is not None:
         kpts = np.array(yolo_kpts, dtype=np.float32)
         if kpts.ndim == 1:
@@ -54,7 +70,6 @@ def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
             if np.all(kpts >= [x1, y1]) and np.all(kpts <= [x2, y2]):
                 return kpts
 
-    # 2. MediaPipe fallback
     try:
         mp_kpts = get_face_landmarks(img)
         if mp_kpts is not None:
@@ -68,10 +83,8 @@ def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
     except Exception as e:
         print(f"[WARN:{debug_id}] MediaPipe unavailable: {e}")
 
-    # 3. Geometry-based estimation from bbox
     x1, y1, x2, y2 = bbox
     w, h = x2 - x1, y2 - y1
-    print(f"[RECOVERY:{debug_id}] Using bbox-proportional landmarks (w={w:.0f}, h={h:.0f})")
     return np.array([
         [x1 + 0.35 * w, y1 + 0.35 * h],
         [x1 + 0.65 * w, y1 + 0.35 * h],
@@ -82,9 +95,7 @@ def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
 
 
 def _check_image_quality(img, debug_id=""):
-    """Reject images that are too dark, too bright, or too blurry."""
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
     brightness = np.mean(gray)
     if brightness < 15:
         print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
@@ -92,26 +103,21 @@ def _check_image_quality(img, debug_id=""):
     if brightness > 230:
         print(f"[QUALITY:{debug_id}] Too bright (brightness={brightness:.0f})")
         return False, "Image too bright. Please adjust lighting."
-
     sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
     if sharpness < 3:
         print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
-
     print(f"[QUALITY:{debug_id}] OK (brightness={brightness:.0f}, sharpness={sharpness:.1f})")
     return True, None
 
 
 def _decode_base64_image(b64_data: str) -> np.ndarray:
-    """Decode base64 image string to numpy array."""
     b64 = b64_data.split(',')[1] if ',' in b64_data else b64_data
-    image_bytes = base64.b64decode(b64)
-    nparr = np.frombuffer(image_bytes, np.uint8)
+    nparr = np.frombuffer(base64.b64decode(b64), np.uint8)
     return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
 
 def _decode_upload(contents: bytes, debug_id="") -> np.ndarray:
-    """Decode raw uploaded bytes into a numpy BGR image."""
     nparr = np.frombuffer(contents, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if img is None:
@@ -120,10 +126,6 @@ def _decode_upload(contents: bytes, debug_id="") -> np.ndarray:
 
 
 def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple:
-    """
-    Full pipeline: detect → liveness → align → embed.
-    Returns (embedding, sharpness_score, success, error_msg).
-    """
     try:
         detection = detector.detect(img, debug_id=debug_id)
         if not detection:
@@ -138,14 +140,13 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
             return None, 0.0, False, "Face crop failed"
 
         sharpness = cv2.Laplacian(cv2.cvtColor(face_crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
-
         kpts_abs = _get_robust_landmarks(img, bbox, detection.get("keypoints_5"), debug_id)
 
         is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
         if not is_real:
             return None, 0.0, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
 
-        crop_origin = np.array([x1, y1], dtype=np.float32)
+        crop_origin = np.array([max(0, x1), max(0, y1)], dtype=np.float32)
         keypoints_rel = kpts_abs - crop_origin
         embedding = recognizer.get_embedding(face_crop, keypoints_rel, debug_id=debug_id)
         return embedding, float(sharpness), True, None
@@ -154,10 +155,16 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
         return None, 0.0, False, str(e)
 
 
+def _weighted_embedding(embeddings_with_sharpness):
+    emb_array = np.array([e for e, _ in embeddings_with_sharpness], dtype=np.float32)
+    weights = np.clip([s for _, s in embeddings_with_sharpness], 1.0, None)
+    weights = weights / weights.sum()
+    final = np.average(emb_array, axis=0, weights=weights)
+    return final / (np.linalg.norm(final) + 1e-8)
+
+
 # ---------------------------------------------------------------------------
-# Route 1 — JSON / base64  (main branch)
 # POST /verify
-# Body: { employee_id?, image?, images? }
 # ---------------------------------------------------------------------------
 
 @router.post("/verify")
@@ -166,42 +173,26 @@ async def verify(request: VerifyRequest, req: Request = None):
     debug_id = str(uuid.uuid4())[:8] if settings.DEBUG else "dbg"
     print(f"\n[VERIFY:{debug_id}] ── START ──────────────────────────────")
 
-    # Collect images to process
     images_to_process = []
     if request.images and len(request.images) > 0:
-        print(f"[VERIFY:{debug_id}] Multi-image mode ({len(request.images)} images)")
         if len(request.images) < 2:
-            raise HTTPException(400, detail={
-                "code": "INSUFFICIENT_IMAGES",
-                "message": "Please provide at least 2 images for multi-image verification."
-            })
+            raise HTTPException(400, detail={"code": "INSUFFICIENT_IMAGES", "message": "Please provide at least 2 images."})
         images_to_process = request.images[:5]
     elif request.image:
-        print(f"[VERIFY:{debug_id}] Single image mode")
         images_to_process = [request.image]
     else:
-        raise HTTPException(400, detail={
-            "code": "NO_IMAGE",
-            "message": "Please provide 'image' (single base64) or 'images' (list of base64)."
-        })
+        raise HTTPException(400, detail={"code": "NO_IMAGE", "message": "Please provide 'image' or 'images'."})
 
-    # ── 1. Decode + extract embeddings ────────────────────────────────────
-    embeddings = []   # (embedding, sharpness)
+    embeddings = []
     for idx, b64_img in enumerate(images_to_process):
         sub_id = f"{debug_id}_img{idx + 1}"
         try:
             img = _decode_base64_image(b64_img)
-            if img is None:
-                print(f"[{sub_id}] Decode failed"); continue
-
+            if img is None: continue
             h, w = img.shape[:2]
-            if h < 100 or w < 100:
-                print(f"[{sub_id}] Too small ({w}x{h})"); continue
-
+            if h < 100 or w < 100: continue
             quality_ok, quality_msg = _check_image_quality(img, sub_id)
-            if not quality_ok:
-                print(f"[{sub_id}] Quality failed: {quality_msg}"); continue
-
+            if not quality_ok: continue
             embedding, sharpness, success, error_msg = _extract_embedding_single(img, sub_id)
             if success and embedding is not None:
                 embeddings.append((embedding, sharpness))
@@ -212,63 +203,56 @@ async def verify(request: VerifyRequest, req: Request = None):
             print(f"[{sub_id}] Exception: {e}")
 
     if not embeddings:
-        raise HTTPException(400, detail={
-            "code": "NO_VALID_FACES",
-            "message": f"No valid faces found in {len(images_to_process)} image(s). Please try again."
-        })
+        raise HTTPException(400, detail={"code": "NO_VALID_FACES", "message": "No valid faces found. Please try again."})
 
-    print(f"[VERIFY:{debug_id}] Extracted {len(embeddings)} embedding(s)")
-
-    # ── 2. Sharpness-weighted embedding aggregation ────────────────────────
-    emb_array = np.array([e for e, _ in embeddings], dtype=np.float32)
-    weights = np.array([s for _, s in embeddings], dtype=np.float32)
-    weights = np.clip(weights, 1.0, None)          # avoid zero weights
-    weights = weights / weights.sum()
-    final_embedding = np.average(emb_array, axis=0, weights=weights)
-    final_embedding = final_embedding / (np.linalg.norm(final_embedding) + 1e-8)
-
-    # ── 3. Threshold (stricter for single image) ───────────────────────────
+    final_embedding = _weighted_embedding(embeddings)
     match_threshold = settings.MATCH_THRESHOLD
-    print(f"[VERIFY:{debug_id}] Threshold={match_threshold:.2f}")
 
-    # ── 4. 1:1 or 1:N ─────────────────────────────────────────────────────
     if request.employee_id:
-        print(f"[VERIFY:{debug_id}] 1:1 for ID={request.employee_id}")
-        employee = await verify_employee_face(
-            request.employee_id, final_embedding, threshold=match_threshold
-        )
+        employee = await verify_employee_face(request.employee_id, final_embedding, threshold=match_threshold)
     else:
-        print(f"[VERIFY:{debug_id}] 1:N search")
         employee = await identify_employee_face(final_embedding, threshold=match_threshold)
 
+    # Mirror fallback
     if not employee or not employee.get("verified"):
-        raise HTTPException(404, detail={
-            "code": "FACE_NOT_RECOGNIZED",
-            "message": "Face does not match any registered employee or falls below similarity threshold.",
-        })
+        print(f"[VERIFY:{debug_id}] Trying mirror fallback...")
+        flipped = []
+        for b64_img in images_to_process:
+            try:
+                img_data = _decode_base64_image(b64_img)
+                if img_data is not None:
+                    emb, sharpness, success, _ = _extract_embedding_single(cv2.flip(img_data, 1), debug_id)
+                    if success and emb is not None:
+                        flipped.append((emb, sharpness))
+            except Exception:
+                pass
+        if flipped:
+            flipped_emb = _weighted_embedding(flipped)
+            if request.employee_id:
+                employee = await verify_employee_face(request.employee_id, flipped_emb, threshold=match_threshold)
+            else:
+                employee = await identify_employee_face(flipped_emb, threshold=match_threshold)
 
-    # ── 5. Log attendance ──────────────────────────────────────────────────
+    if not employee or not employee.get("verified"):
+        raise HTTPException(404, detail={"code": "FACE_NOT_RECOGNIZED", "message": "Face not recognized."})
+
     await log_attendance(employee["employee_id"])
-
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
-          f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
+    print(f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
     return {
-        "status":           "success",
-        "employee_id":      employee["employee_id"],
-        "name":             employee["name"],
-        "similarity":       round(employee.get("similarity", 0.0), 4),
-        "distance":         round(employee.get("distance", 0.0), 4),
-        "processing_ms":    elapsed,
+        "status": "success",
+        "employee_id": employee["employee_id"],
+        "name": employee["name"],
+        "similarity": round(employee.get("similarity", 0.0), 4),
+        "distance": round(employee.get("distance", 0.0), 4),
+        "processing_ms": elapsed,
         "images_processed": len(embeddings),
     }
 
 
 # ---------------------------------------------------------------------------
-# Route 2 — Auto vector search, no ID needed  (from frontend branch)
 # POST /auto-search
-# Body: FormData { file }
 # ---------------------------------------------------------------------------
 
 @router.post("/auto-search")
@@ -284,10 +268,7 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 
     h, w = img.shape[:2]
     if h < 100 or w < 100:
-        raise HTTPException(400, detail={
-            "code": "IMAGE_TOO_SMALL",
-            "message": f"Image too small ({w}x{h}). Minimum 100x100."
-        })
+        raise HTTPException(400, detail={"code": "IMAGE_TOO_SMALL", "message": f"Image too small ({w}x{h})."})
 
     quality_ok, quality_msg = _check_image_quality(img, debug_id)
     if not quality_ok:
@@ -298,27 +279,32 @@ async def auto_search_attendance(file: UploadFile = File(...)):
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
-
     employee = await identify_employee_face(embedding, threshold=settings.MATCH_THRESHOLD)
+
+    # Mirror fallback
     if not employee or not employee.get("verified"):
-        raise HTTPException(404, detail={
-            "code": "NO_MATCH",
-            "message": "No matching employee found. Similarity below threshold."
-        })
+        try:
+            flipped_emb, _, success, _ = _extract_embedding_single(cv2.flip(img, 1), debug_id)
+            if success and flipped_emb is not None:
+                flipped_emb = flipped_emb / (np.linalg.norm(flipped_emb) + 1e-8)
+                employee = await identify_employee_face(flipped_emb, threshold=settings.MATCH_THRESHOLD)
+        except Exception as e:
+            print(f"[AUTO-SEARCH:{debug_id}] Mirror fallback failed: {e}")
+
+    if not employee or not employee.get("verified"):
+        raise HTTPException(404, detail={"code": "NO_MATCH", "message": "No matching employee found."})
 
     await log_attendance(employee["employee_id"])
-
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[AUTO-SEARCH:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
-          f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
+    print(f"[AUTO-SEARCH:{debug_id}] ✅ {employee['employee_id']} sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
     return {
-        "status":        "success",
-        "employee_id":   employee["employee_id"],
+        "status": "success",
+        "employee_id": employee["employee_id"],
         "employee_name": employee["name"],
-        "lms_id":        employee["employee_id"],
-        "similarity":    round(employee.get("similarity", 0.0), 4),
-        "message":       "Attendance marked via auto face search",
+        "lms_id": employee["employee_id"],
+        "similarity": round(employee.get("similarity", 0.0), 4),
+        "message": "Attendance marked via auto face search",
         "processing_ms": elapsed,
     }
 
@@ -328,16 +314,93 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 # ---------------------------------------------------------------------------
 
 @router.get("/logs")
-async def get_attendance_logs():
-    return await fetch_logs()
+async def get_attendance_logs(current_user: dict = Depends(get_current_user)):
+    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
+    return await fetch_logs(dealer_id=dealer_id)
 
 
 @router.get("/logs/{employee_id}")
-async def get_employee_logs(employee_id: str):
-    logs = await fetch_logs_for_employee(employee_id)
+async def get_employee_logs(employee_id: str, current_user: dict = Depends(get_current_user)):
+    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
+    logs = await fetch_logs_for_employee(employee_id, dealer_id=dealer_id)
     if logs is None:
-        raise HTTPException(404, detail={
-            "code": "NOT_FOUND",
-            "message": f"No logs found for employee {employee_id}"
-        })
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"No logs found for employee {employee_id}"})
     return logs
+
+
+@router.post("/logs")
+async def manual_log(request: ManualLogRequest, _ = Depends(require_permission("can_modify_attendance"))):
+    try:
+        return await create_manual_log(request.employee_id.strip(), request.status.strip())
+    except ValueError as e:
+        raise HTTPException(400, detail={"code": "INVALID_EMPLOYEE", "message": str(e)})
+    except Exception as e:
+        raise HTTPException(500, detail={"code": "SERVER_ERROR", "message": str(e)})
+
+
+@router.put("/logs/{log_id}")
+async def update_log(log_id: str, request: UpdateLogRequest, _ = Depends(require_permission("can_modify_attendance"))):
+    success = await update_log_status(log_id, request.status.strip())
+    if not success:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log {log_id} not found."})
+    return {"status": "success", "message": "Log updated successfully."}
+
+
+@router.delete("/logs/{log_id}")
+async def delete_log_route(log_id: str, _ = Depends(require_permission("can_modify_attendance"))):
+    success = await delete_log(log_id)
+    if not success:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log {log_id} not found."})
+    return {"status": "success", "message": "Log deleted successfully."}
+
+
+# ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+
+@router.get("/export")
+async def export_attendance(format: str = "csv", current_user: dict = Depends(get_current_user)):
+    if not _pandas_available:
+        raise HTTPException(500, detail="pandas not installed — run: pip install pandas openpyxl reportlab")
+
+    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
+    logs = await fetch_logs(dealer_id=dealer_id)
+    if not logs:
+        raise HTTPException(404, detail="No attendance logs found")
+
+    df = pd.DataFrame(logs)
+    format = format.lower()
+    buffer = io.BytesIO()
+    filename = f"attendance_{int(time.time())}"
+
+    if format == "csv":
+        buffer.write(df.to_csv(index=False).encode())
+        media_type = "text/csv"
+        filename += ".csv"
+    elif format in ("excel", "xlsx"):
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Attendance")
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename += ".xlsx"
+    elif format == "pdf":
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter
+        data = [list(df.columns)] + df.astype(str).values.tolist()
+        doc = SimpleDocTemplate(buffer, pagesize=letter)
+        styles = getSampleStyleSheet()
+        table = Table(data, repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ]))
+        doc.build([Paragraph("<b>Attendance Records</b>", styles["Title"]), Spacer(1, 12), table])
+        media_type = "application/pdf"
+        filename += ".pdf"
+    else:
+        raise HTTPException(400, detail="Invalid format. Choose csv, excel, or pdf.")
+
+    buffer.seek(0)
+    return StreamingResponse(buffer, media_type=media_type, headers={"Content-Disposition": f"attachment; filename={filename}"})

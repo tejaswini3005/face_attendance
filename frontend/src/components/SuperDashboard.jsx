@@ -34,7 +34,6 @@ function SuperDashboard({ setUser }) {
     employees,
     loading,
     error,
-    setError,
     fetchEmployees,
     updateEmployeeName,
     deleteEmployee,
@@ -53,10 +52,13 @@ function SuperDashboard({ setUser }) {
   const [canDeleteEmployee, setCanDeleteEmployee] = useState(false);
   const [canViewLogs, setCanViewLogs] = useState(true);
   const [canRegisterDevices, setCanRegisterDevices] = useState(false);
+  const [canUpdateFaceId, setCanUpdateFaceId] = useState(false);
+  const [canModifyAttendance, setCanModifyAttendance] = useState(false);
 
   useEffect(() => {
     fetchEmployees();
     fetchUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -65,7 +67,7 @@ function SuperDashboard({ setUser }) {
 
   const fetchUsers = async () => {
     try {
-      const res = await api.get("/admin/users");
+      const res = await api.get("admin/users");
       setUsers(res.data);
     } catch (err) {
       setUserMsg(`❌ Failed to load users: ${extractError(err)}`);
@@ -76,7 +78,7 @@ function SuperDashboard({ setUser }) {
     if (!searchLmsId.trim()) return;
     setSearchResult(null);
     try {
-      const res = await api.get(`/admin/search/${searchLmsId.trim()}`);
+      const res = await api.get(`admin/search/${searchLmsId.trim()}`);
       setSearchResult(res.data);
     } catch (err) {
       setSearchResult({ error: extractError(err) });
@@ -85,7 +87,7 @@ function SuperDashboard({ setUser }) {
 
   const handleUpdateFace = async (empId, formData) => {
     try {
-      await api.put(`/employees/${empId}/face`, formData);
+      await api.put(`employees/${empId}/face`, formData);
       setUserMsg("✅ Face updated");
     } catch (err) {
       setUserMsg(`❌ Update failed: ${extractError(err)}`);
@@ -105,8 +107,10 @@ function SuperDashboard({ setUser }) {
     fd.append("can_delete_employee", canDeleteEmployee);
     fd.append("can_view_all_logs", canViewLogs);
     fd.append("can_register_devices", canRegisterDevices);
+    fd.append("can_update_face_id", canUpdateFaceId);
+    fd.append("can_modify_attendance", canModifyAttendance);
     try {
-      await api.post("/admin/users", fd);
+      await api.post("admin/users", fd);
       setUserMsg(`✅ User "${newUsername}" created`);
       setNewUsername("");
       setNewPassword("");
@@ -115,6 +119,8 @@ function SuperDashboard({ setUser }) {
       setCanDeleteEmployee(false);
       setCanViewLogs(true);
       setCanRegisterDevices(false);
+      setCanUpdateFaceId(false);
+      setCanModifyAttendance(false);
       fetchUsers();
     } catch (err) {
       setUserMsg(`❌ Create failed: ${extractError(err)}`);
@@ -124,7 +130,7 @@ function SuperDashboard({ setUser }) {
   const handleDeleteUser = async (userId, username) => {
     if (!window.confirm(`Delete user "${username}"?`)) return;
     try {
-      await api.delete(`/admin/users/${userId}`);
+      await api.delete(`admin/users/${userId}`);
       setUserMsg(`✅ User "${username}" deleted`);
       fetchUsers();
     } catch (err) {
@@ -132,6 +138,7 @@ function SuperDashboard({ setUser }) {
     }
   };
 
+  // eslint-disable-next-line no-unused-vars
   const handleUpdatePermission = async (userId, field, value, currentPerms) => {
     try {
       const payload = {
@@ -139,9 +146,11 @@ function SuperDashboard({ setUser }) {
         can_delete_employee: currentPerms?.can_delete_employee ?? false,
         can_view_all_logs: currentPerms?.can_view_all_logs ?? false,
         can_register_devices: currentPerms?.can_register_devices ?? false,
+        can_update_face_id: currentPerms?.can_update_face_id ?? false,
+        can_modify_attendance: currentPerms?.can_modify_attendance ?? false,
         [field]: value,
       };
-      await api.put(`/admin/users/${userId}/permissions`, payload);
+      await api.put(`admin/users/${userId}/permissions`, payload);
       setUserMsg("✅ Permissions updated successfully");
       fetchUsers();
     } catch (err) {
@@ -150,7 +159,7 @@ function SuperDashboard({ setUser }) {
   };
 
   const handleRegister = async (formData) => {
-    await api.post("/register", formData);
+    await api.post("register", formData);
     fetchEmployees();
   };
 
@@ -191,7 +200,7 @@ function SuperDashboard({ setUser }) {
           </button>
         </div>
 
-        <AttendanceDashboard />
+        <AttendanceDashboard canModify={true} showManualEntry={true} showExport={true} />
 
         {/* Search Card */}
         <div className={styles.card}>
@@ -323,6 +332,22 @@ function SuperDashboard({ setUser }) {
                 />{" "}
                 Can Register Devices
               </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canUpdateFaceId}
+                  onChange={(e) => setCanUpdateFaceId(e.target.checked)}
+                />{" "}
+                Can Update Face ID
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={canModifyAttendance}
+                  onChange={(e) => setCanModifyAttendance(e.target.checked)}
+                />{" "}
+                Can Modify Attendance
+              </label>
             </div>
             <select
               value={newRole}
@@ -343,7 +368,7 @@ function SuperDashboard({ setUser }) {
                   <th>ID</th>
                   <th>Username</th>
                   <th>Role</th>
-                  <th>Permissions</th>
+                 
                   <th>Created</th>
                   <th></th>
                 </tr>
@@ -354,87 +379,7 @@ function SuperDashboard({ setUser }) {
                     <td>{u.id}</td>
                     <td>{u.username}</td>
                     <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                    <td>
-                      {u.role === "dealer" ? (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: "5px",
-                            fontSize: "0.85rem",
-                          }}
-                        >
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={u.permissions?.can_add_employee || false}
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_add_employee",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            Add Employees
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={
-                                u.permissions?.can_delete_employee || false
-                              }
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_delete_employee",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            Delete Employees
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={
-                                u.permissions?.can_view_all_logs || false
-                              }
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_view_all_logs",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            View Logs
-                          </label>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={
-                                u.permissions?.can_register_devices || false
-                              }
-                              onChange={(e) =>
-                                handleUpdatePermission(
-                                  u.id,
-                                  "can_register_devices",
-                                  e.target.checked,
-                                  u.permissions,
-                                )
-                              }
-                            />{" "}
-                            Register Devices
-                          </label>
-                        </div>
-                      ) : (
-                        <span style={{ color: "#888" }}>All Access</span>
-                      )}
-                    </td>
+                   
                     <td>{new Date(u.created_at).toLocaleString()}</td>
                     <td>
                       <button

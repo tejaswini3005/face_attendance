@@ -7,13 +7,23 @@ const api = axios.create({
 });
 
 export const setAuth = (username, password) => {
-  const encoded = btoa(`${username}:${password}`);
-  api.defaults.headers.common["Authorization"] = `Basic ${encoded}`;
+  const token = btoa(`${username}:${password}`);
+  api.defaults.headers.common["Authorization"] = `Basic ${token}`;
+  sessionStorage.setItem("auth_token", token);
 };
 
 export const clearAuth = () => {
-  delete api.defaults.headers.common["Authorization"];
+  api.defaults.headers.common["Authorization"] = "Basic loggedout";
+  sessionStorage.removeItem("auth_token");
 };
+
+// Restore auth on page load
+const savedToken = sessionStorage.getItem("auth_token");
+if (savedToken) {
+  api.defaults.headers.common["Authorization"] = `Basic ${savedToken}`;
+} else {
+  api.defaults.headers.common["Authorization"] = "Basic loggedout";
+}
 
 // -------------------- ERROR HANDLING --------------------
 export const extractError = (err) => {
@@ -40,7 +50,7 @@ api.interceptors.request.use(
     console.log(`➡️ ${config.method?.toUpperCase()} ${config.url}`);
     return config;
   },
-  (error) => Promise.reject(error)
+  (error) => Promise.reject(error),
 );
 
 api.interceptors.response.use(
@@ -51,7 +61,26 @@ api.interceptors.response.use(
   (error) => {
     console.error("❌ API ERROR:", extractError(error));
     return Promise.reject(error);
-  }
+  },
 );
+
+export const exportAttendance = async (format = "csv") => {
+  try {
+    const res = await api.get(`attendance/export?format=${format}`, {
+      responseType: "blob",
+    });
+    const ext = format === "excel" ? "xlsx" : format;
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `attendance.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error("Export failed:", err);
+  }
+};
 
 export default api;

@@ -20,10 +20,7 @@ app = FastAPI(
 # ── CORS ───────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -75,8 +72,8 @@ async def health():
     return {"status": "ok", "version": app.version}
 
 # ── Routers ────────────────────────────────────────────────────────────────
-app.include_router(employees.router, prefix="/api", tags=["Employees"])
-app.include_router(attendance.router, prefix="/api/attendance", tags=["Attendance"])
-app.include_router(auth.router, prefix="/api", tags=["Authentication"])
-app.include_router(users.router, prefix="/api", tags=["Users"])
-app.include_router(permissions.router, prefix="/api", tags=["Permissions"])
+app.include_router(employees.router, prefix="/api")
+app.include_router(attendance.router, prefix="/api/attendance")
+app.include_router(auth.router,      prefix="/api")
+app.include_router(users.router,     prefix="/api")
+app.include_router(permissions.router, prefix="/api")
