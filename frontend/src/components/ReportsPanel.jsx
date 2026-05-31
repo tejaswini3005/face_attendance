@@ -14,7 +14,7 @@ export default function ReportsPanel() {
   const fetchAll = async () => {
     setLoading(true); setError(""); setLogs([]);
     try {
-      const res = await api.get("/attendance/logs");
+      const res = await api.get("attendance/logs");
       setLogs(res.data.logs || res.data || []);
       setSearched(true);
     } catch (e) {
@@ -26,7 +26,7 @@ export default function ReportsPanel() {
     if (!employeeId.trim()) return;
     setLoading(true); setError(""); setLogs([]);
     try {
-      const res = await api.get(`/attendance/logs/${employeeId.trim()}`);
+      const res = await api.get(`attendance/logs/${employeeId.trim()}`);
       setLogs(res.data.logs || res.data || []);
       setSearched(true);
     } catch (e) {
@@ -41,8 +41,9 @@ export default function ReportsPanel() {
   };
 
   return (
-    <div className={styles.verifySection}>
-      <h2 style={{ marginBottom: "1rem" }}>📊 Attendance Reports</h2>
+    <div className={styles.reportsPanel}>
+      <h2 className={styles.sectionTitle}>📊 Attendance Reports</h2>
+
       {/* Tab Toggle */}
       <div className={styles.modeToggle}>
         <button
@@ -94,7 +95,7 @@ export default function ReportsPanel() {
           {logs.length === 0 ? (
             <p style={{ color: "#888", marginTop: "1rem", textAlign: "center" }}>No attendance records found.</p>
           ) : (
-            <div style={{ overflowX: "auto" }}>
+            <div className={styles.logsTable}>
               <table style={{ width: "100%", borderCollapse: "collapse", marginTop: "1rem" }}>
                 <thead>
                   <tr style={{ borderBottom: "2px solid #e0e0e0", textAlign: "left" }}>

@@ -18,6 +18,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
   const [isBrightening, setIsBrightening] = useState(false);
   const [captureEnabled, setCaptureEnabled] = useState(false);
   const [captureCount, setCaptureCount] = useState(0);
+  // eslint-disable-next-line no-unused-vars
   const [capturedImages, setCapturedImages] = useState([]);
 
   //chinmay: adding 2 states here

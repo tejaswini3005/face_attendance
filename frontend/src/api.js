@@ -13,7 +13,7 @@ export const setAuth = (username, password) => {
 };
 
 export const clearAuth = () => {
-  delete api.defaults.headers.common["Authorization"];
+  api.defaults.headers.common["Authorization"] = "Basic loggedout";
   sessionStorage.removeItem("auth_token");
 };
 
@@ -21,6 +21,8 @@ export const clearAuth = () => {
 const savedToken = sessionStorage.getItem("auth_token");
 if (savedToken) {
   api.defaults.headers.common["Authorization"] = `Basic ${savedToken}`;
+} else {
+  api.defaults.headers.common["Authorization"] = "Basic loggedout";
 }
 
 // -------------------- ERROR HANDLING --------------------
@@ -61,5 +63,15 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+export const exportAttendance = (format = "csv") => {
+  const url = `${api.defaults.baseURL}/attendance/export?format=${format}`;
+  // Trigger download
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `attendance.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
 
 export default api;

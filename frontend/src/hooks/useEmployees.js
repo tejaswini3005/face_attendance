@@ -11,7 +11,7 @@ export function useEmployees() {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/employees');
+      const res = await api.get('employees');
       setEmployees(res.data);
     } catch (err) {
       setError(`❌ Failed to load employees: ${extractError(err)}`);
@@ -24,7 +24,7 @@ export function useEmployees() {
     const formData = new FormData();
     formData.append('name', newName);
     try {
-      await api.put(`/employees/${empId}/name`, formData);
+      await api.put(`employees/${empId}/name`, formData);
       await fetchEmployees(); // refresh list
       return { success: true };
     } catch (err) {
@@ -36,7 +36,7 @@ export function useEmployees() {
 
   const deleteEmployee = useCallback(async (empId) => {
     try {
-      await api.delete(`/employees/${empId}`);
+      await api.delete(`employees/${empId}`);
       await fetchEmployees();
       return { success: true };
     } catch (err) {

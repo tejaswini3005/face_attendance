@@ -1,4 +1,5 @@
 # backend/auth.py
+from typing import Optional
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -11,14 +12,21 @@ from .database import get_db
 from .models import Dealer
 
 router = APIRouter()
-security = HTTPBasic()
+security = HTTPBasic(auto_error=False)
 
 class LoginResponse(BaseModel):
     username: str
     role: str
 
-async def get_current_user(credentials: HTTPBasicCredentials = Depends(security), db: AsyncSession = Depends(get_db)):
-    # 1. Fetch user WITH their permissions loaded
+async def get_current_user(credentials: Optional[HTTPBasicCredentials] = Depends(security), db: AsyncSession = Depends(get_db)):
+    # 1. Manually handle missing credentials to avoid WWW-Authenticate Basic prompting/caching
+    if not credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
+
+    # 2. Fetch user WITH their permissions loaded
     result = await db.execute(
         select(Dealer).options(selectinload(Dealer.permissions)).where(Dealer.email == credentials.username)
     )
@@ -28,10 +36,9 @@ async def get_current_user(credentials: HTTPBasicCredentials = Depends(security)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Basic"},
         )
         
-    # 2. Verify password
+    # 3. Verify password
     is_password_correct = bcrypt.checkpw(
         credentials.password.encode('utf-8'), 
         user.hashed_password.encode('utf-8')
@@ -41,7 +48,6 @@ async def get_current_user(credentials: HTTPBasicCredentials = Depends(security)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Basic"},
         )
     
     # 3. Extract permissions into a dictionary safely (dual-key support)

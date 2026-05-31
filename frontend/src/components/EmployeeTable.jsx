@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import styles from './EmployeeTable.module.css';
 
-export function EmployeeTable({ employees, onUpdateName, onDelete, extraColumns = [] }) {
+export function EmployeeTable({ employees, onUpdateName, onDelete, extraColumns = [], canEdit = true, canDelete = true }) {
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState('');
 
@@ -35,7 +35,7 @@ export function EmployeeTable({ employees, onUpdateName, onDelete, extraColumns 
             {extraColumns.map((col, idx) => (
               <th key={idx}>{col.label}</th>
             ))}
-            <th>Actions</th>
+            {canDelete && <th>Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -60,20 +60,24 @@ export function EmployeeTable({ employees, onUpdateName, onDelete, extraColumns 
                 ) : (
                   <div className={styles.nameCell}>
                     <span>{emp.name}</span>
-                    <button onClick={() => startEdit(emp)} className={styles.editIcon}>
-                      ✏️
-                    </button>
+                    {canEdit && (
+                      <button onClick={() => startEdit(emp)} className={styles.editIcon}>
+                        ✏️
+                      </button>
+                    )}
                   </div>
                 )}
               </td>
               {extraColumns.map((col, idx) => (
                 <td key={idx}>{col.render ? col.render(emp) : emp[col.key]}</td>
               ))}
-              <td>
-                <button onClick={() => onDelete(emp.employee_id)} className={styles.deleteButton}>
-                  Delete
-                </button>
-              </td>
+              {canDelete && (
+                <td>
+                  <button onClick={() => onDelete(emp.employee_id)} className={styles.deleteButton}>
+                    Delete
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

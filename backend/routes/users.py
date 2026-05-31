@@ -23,6 +23,8 @@ class PermissionUpdate(BaseModel):
     can_delete_employee: bool
     can_view_all_logs: bool
     can_register_devices: bool
+    can_update_face_id: bool
+    can_modify_attendance: bool
 
 # ---------------------------------------------------------------------------
 # Create User
@@ -37,6 +39,8 @@ async def create_user(
     can_delete_employee: bool = Form(False),
     can_view_all_logs: bool = Form(True),
     can_register_devices: bool = Form(False),
+    can_update_face_id: bool = Form(False),
+    can_modify_attendance: bool = Form(False),
     db: AsyncSession = Depends(get_db),
     _ = Depends(require_role("super"))
 ):
@@ -67,7 +71,9 @@ async def create_user(
             can_add_employee=can_add_employee,
             can_delete_employee=can_delete_employee,
             can_view_all_logs=can_view_all_logs,
-            can_register_devices=can_register_devices
+            can_register_devices=can_register_devices,
+            can_update_face_id=can_update_face_id,
+            can_modify_attendance=can_modify_attendance
         )
 
         db.add(new_permissions)
@@ -148,6 +154,20 @@ async def list_users(
                         u.permissions.can_register_devices
                         if u.permissions
                         else False
+                    ),
+
+                "can_update_face_id":
+                    (
+                        u.permissions.can_update_face_id
+                        if u.permissions
+                        else False
+                    ),
+
+                "can_modify_attendance":
+                    (
+                        u.permissions.can_modify_attendance
+                        if u.permissions
+                        else False
                     )
             }
         }
@@ -185,7 +205,9 @@ async def update_permissions(
             can_add_employee=perms.can_add_employee,
             can_delete_employee=perms.can_delete_employee,
             can_view_all_logs=perms.can_view_all_logs,
-            can_register_devices=perms.can_register_devices
+            can_register_devices=perms.can_register_devices,
+            can_update_face_id=perms.can_update_face_id,
+            can_modify_attendance=perms.can_modify_attendance
         )
 
         db.add(permission)
@@ -207,6 +229,14 @@ async def update_permissions(
 
         permission.can_register_devices = (
             perms.can_register_devices
+        )
+
+        permission.can_update_face_id = (
+            perms.can_update_face_id
+        )
+
+        permission.can_modify_attendance = (
+            perms.can_modify_attendance
         )
 
     await db.commit()

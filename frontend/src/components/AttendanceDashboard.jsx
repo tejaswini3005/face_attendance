@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import StatusBanner from "./common/StatusBanner";
 import Spinner from "./common/Spinner";
 import { useAttendance } from "../hooks/useAttendance";
-import api, { extractError } from "../api";
+import api, { extractError, exportAttendance } from "../api";
 import styles from "./AttendanceDashboard.module.css";
 
 function fmtTimestamp(ts) {
@@ -248,7 +248,7 @@ export default function AttendanceDashboard({ canModify }) {
   // CRUD operation handlers
   const handleStatusChange = async (logId, newStatus) => {
     try {
-      await api.put(`/attendance/logs/${logId}`, { status: newStatus });
+      await api.put(`attendance/logs/${logId}`, { status: newStatus });
       fetchLogs();
       if (view === "employee" && empIdInput.trim()) {
         fetchEmployeeLogs(empIdInput.trim());
@@ -261,7 +261,7 @@ export default function AttendanceDashboard({ canModify }) {
   const handleDeleteLog = async (logId) => {
     if (!window.confirm("Are you sure you want to permanently delete this attendance record?")) return;
     try {
-      await api.delete(`/attendance/logs/${logId}`);
+      await api.delete(`attendance/logs/${logId}`);
       fetchLogs();
       if (view === "employee" && empIdInput.trim()) {
         fetchEmployeeLogs(empIdInput.trim());
@@ -278,7 +278,7 @@ export default function AttendanceDashboard({ canModify }) {
       return;
     }
     try {
-      await api.post("/attendance/logs", { employee_id: manualEmpId, status: manualStatus });
+      await api.post("attendance/logs", { employee_id: manualEmpId, status: manualStatus });
       setManualMsg("✅ Attendance manually logged successfully!");
       setManualEmpId("");
       fetchLogs();
@@ -310,6 +310,11 @@ export default function AttendanceDashboard({ canModify }) {
         >
           <span className={loading ? styles.spinIcon : ""}>↻</span> Refresh
         </button>
+        <div className={styles.exportButtons} style={{ display: "flex", gap: "8px", marginLeft: "12px" }}>
+          <button onClick={() => exportAttendance('csv')} className={styles.refreshBtn}>Export CSV</button>
+          <button onClick={() => exportAttendance('excel')} className={styles.refreshBtn}>Export Excel</button>
+          <button onClick={() => exportAttendance('pdf')} className={styles.refreshBtn}>Export PDF</button>
+        </div>
       </div>
 
       <div className={styles.tabBar}>

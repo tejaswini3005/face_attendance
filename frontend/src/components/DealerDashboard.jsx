@@ -9,6 +9,7 @@ import api, { clearAuth, extractError } from "../api";
 import styles from "./DealerDashboard.module.css";
 import ReportsPanel from "./ReportsPanel";
 import AttendanceDashboard from "./AttendanceDashboard";
+import { FaceUpdateModal } from "./FaceUpdateModal";
 
 /* ─────────────────────────────────────────────
    Verification Mode Constants
@@ -53,14 +54,9 @@ function AttendanceVerifier() {
         },
       });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await new Promise((resolve) => {
-          videoRef.current.onloadedmetadata = resolve;
-        });
-      }
       setCameraActive(true);
-    } catch {
+    } catch (err) {
+      console.error(err);
       setCamError("Camera access denied or unavailable.");
     }
   }, []);
@@ -84,6 +80,16 @@ function AttendanceVerifier() {
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
+  useEffect(() => {
+    if (cameraActive && streamRef.current && videoRef.current) {
+      const video = videoRef.current;
+      video.srcObject = streamRef.current;
+      video.muted = true;
+      video.playsInline = true;
+      video.play().catch((err) => console.error("Error playing video:", err));
+    }
+  }, [cameraActive]);
+
   // chinmay : optimised capture and verify function 
   const captureAndVerify = async () => {
     if (!videoRef.current || capturing) return;
@@ -92,6 +98,13 @@ function AttendanceVerifier() {
     setResult(null);
 
     const video = videoRef.current;
+
+    // Dynamically wait if the camera stream is still initializing its frames
+    let attempts = 0;
+    while ((video.videoWidth === 0 || video.readyState < 2) && attempts < 15) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      attempts++;
+    }
 
     const canvas = document.createElement("canvas");
 
@@ -103,6 +116,12 @@ function AttendanceVerifier() {
     // SINGLE IMAGE CAPTURE
     ctx.drawImage(video, 0, 0);
 
+    // If it was just warming up, add a small delay and redraw to ensure auto-exposure completed
+    if (attempts > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      ctx.drawImage(video, 0, 0);
+    }
+
     try {
       let res;
 
@@ -110,7 +129,7 @@ function AttendanceVerifier() {
       if (mode === MODE_LMS) {
         const b64 = canvas.toDataURL("image/jpeg", 0.95);
 
-        res = await api.post("/attendance/verify", {
+        res = await api.post("attendance/verify", {
           employee_id: lmsInput.trim(),
           image: b64,
           capture_timestamp: new Date().toISOString(),
@@ -130,7 +149,7 @@ function AttendanceVerifier() {
 
         fd.append("capture_mode", "single_image_verification");
 
-        res = await api.post("/attendance/auto-search", fd);
+        res = await api.post("attendance/auto-search", fd);
       }
 
       stopCamera();
@@ -317,7 +336,6 @@ function DealerDashboard({ setUser }) {
     employees,
     loading,
     error,
-    setError,
     fetchEmployees,
     updateEmployeeName,
     deleteEmployee,
@@ -332,7 +350,7 @@ function DealerDashboard({ setUser }) {
     // Fetch permissions immediately
     const fetchPermissions = () => {
       api
-        .get("/my-permissions")
+        .get("my-permissions")
         .then((res) => setPermissions(res.data.permissions))
         .catch(() => setPermissions([]));
     };
@@ -359,7 +377,7 @@ function DealerDashboard({ setUser }) {
   const handleRegister = async (formData) => {
     try {
       setStatus("⌛ Registering employee...");
-      await api.post("/register", formData);
+      await api.post("register", formData);
       setStatus("✅ Employee registered successfully");
     } catch (err) {
       setStatus(`❌ Registration failed: ` + extractError(err));
@@ -370,6 +388,43 @@ function DealerDashboard({ setUser }) {
     clearAuth();
     setUser(null);
   };
+
+  const [updateFaceFor, setUpdateFaceFor] = useState(null);
+
+  const handleUpdateFace = async (empId, formData) => {
+    try {
+      setStatus("⌛ Updating face...");
+      await api.put(`employees/${empId}/face`, formData);
+      setStatus("✅ Face updated successfully");
+    } catch (err) {
+      setStatus(`❌ Update failed: ${extractError(err)}`);
+    }
+  };
+
+  const extraColumns = [];
+  if (can("update_face_id")) {
+    extraColumns.push({
+      label: "Actions",
+      render: (emp) => (
+        <button
+          onClick={() => setUpdateFaceFor(emp.employee_id)}
+          style={{
+            backgroundColor: "#2563eb",
+            color: "white",
+            border: "none",
+            padding: "6px 12px",
+            borderRadius: "6px",
+            fontSize: "0.85rem",
+            fontWeight: "600",
+            cursor: "pointer",
+            transition: "all 0.2s ease"
+          }}
+        >
+          Update Face
+        </button>
+      ),
+    });
+  }
 
   const filteredEmployees = employees.filter(
     (emp) =>
@@ -443,6 +498,16 @@ function DealerDashboard({ setUser }) {
               employees={filteredEmployees}
               onUpdateName={updateEmployeeName}
               onDelete={deleteEmployee}
+              extraColumns={extraColumns}
+              canEdit={can("add_employee")}
+              canDelete={can("delete_employee")}
+            />
+          )}
+          {updateFaceFor && (
+            <FaceUpdateModal
+              employeeId={updateFaceFor}
+              onCapture={handleUpdateFace}
+              onClose={() => setUpdateFaceFor(null)}
             />
           )}
         </div>
@@ -498,9 +563,11 @@ function DealerDashboard({ setUser }) {
           </button>
         </div>
         <div className={styles.menuGrid}>
-          <button onClick={() => setMode("verify")} className={styles.menuCard}>
-            ✅ Verify Attendance
-          </button>
+          {can("admin_controls") && (
+            <button onClick={() => setMode("verify")} className={styles.menuCard}>
+              ✅ Verify Attendance
+            </button>
+          )}
           {can("add_employee") && (
             <button
               onClick={() => setMode("register")}

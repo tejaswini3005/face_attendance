@@ -8,7 +8,7 @@ const PERMISSION_LABELS = {
   update_face_id: "📷 Update Face ID",
   modify_attendance: "✏️ Modify Attendance",
   access_reports: "📊 Access Reports",
-  
+  admin_controls: "⚙️ Admin Controls",
 };
 
 function PermissionPanel({ users }) {
@@ -21,11 +21,12 @@ function PermissionPanel({ users }) {
   useEffect(() => {
     fetchAllPermissions();
     fetchAllUserPermissions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [users]);
 
   const fetchAllPermissions = async () => {
     try {
-      const res = await api.get("/permissions/all");
+      const res = await api.get("permissions/all");
       setAllPermissions(res.data.permissions);
     } catch (err) {
       setMessage(`❌ ${extractError(err)}`);
@@ -37,7 +38,7 @@ function PermissionPanel({ users }) {
     const permsMap = {};
     for (const user of dealers) {
       try {
-        const res = await api.get(`/permissions/${user.id}`);
+        const res = await api.get(`permissions/${user.id}`);
         permsMap[user.id] = res.data.permissions;
       } catch {
         permsMap[user.id] = [];
@@ -51,11 +52,11 @@ function PermissionPanel({ users }) {
     try {
       if (currentlyGranted) {
         await api.delete(
-          `/permissions/${userId}/revoke?permission=${permission}`,
+          `permissions/${userId}/revoke?permission=${permission}`,
         );
         setMessage(`✅ Permission revoked successfully`);
       } else {
-        await api.post(`/permissions/${userId}/grant?permission=${permission}`);
+        await api.post(`permissions/${userId}/grant?permission=${permission}`);
         setMessage(`✅ Permission granted successfully`);
       }
       setUserPermissions((prev) => {

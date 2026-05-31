@@ -17,10 +17,9 @@ class YOLOv12FaceDetector:
         opts.inter_op_num_threads = 1
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
 
-        # Check for CUDA safely, default to CPU immediately to protect 4GB RAM
+        # Force CPU execution to avoid GPU out-of-memory issues
         providers = ['CPUExecutionProvider']
-        if ort.get_device() == 'GPU':
-            providers.insert(0, 'CUDAExecutionProvider')
+        # If GPU is available, we intentionally skip it to stay within memory limits
 
         self.session = ort.InferenceSession(model_path, sess_options=opts, providers=providers)
         self.input_name = self.session.get_inputs()[0].name

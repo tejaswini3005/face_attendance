@@ -23,6 +23,11 @@ from ..services.attendance import (
 )
 from ..services.vector_db import vector_db
 from ..auth import require_permission
+from fastapi.responses import StreamingResponse
+import io
+import pandas as pd
+from reportlab.pdfgen import canvas
+from reportlab.lib.pagesizes import letter
 
 router = APIRouter()
 
@@ -461,3 +466,52 @@ async def delete_log_route(
     if not success:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log with ID {log_id} not found."})
     return {"status": "success", "message": "Log deleted successfully."}
+@router.get("/export")
+async def export_attendance(format: str = "csv"):
+    """Export attendance logs in CSV, Excel, or PDF format.
+    Returns a streamed file response.
+    """
+    logs = await fetch_logs()
+    if not logs:
+        raise HTTPException(status_code=404, detail="No attendance logs found")
+
+    df = pd.DataFrame(logs)
+    format = format.lower()
+    if format not in ("csv", "excel", "xlsx", "pdf"):
+        raise HTTPException(status_code=400, detail="Invalid format. Choose csv, excel, or pdf.")
+
+    filename = f"attendance_{int(time.time())}.{format if format != 'excel' else 'xlsx'}"
+    buffer = io.BytesIO()
+    if format == "csv":
+        buffer.write(df.to_csv(index=False).encode())
+        media_type = "text/csv"
+    elif format in ("excel", "xlsx"):
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Attendance")
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:  # PDF
+        # Build a table PDF with ReportLab Platypus for a clean layout
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib import colors
+
+        # Prepare data: header + rows (ensure all values are strings)
+        data = [list(df.columns)] + df.astype(str).values.tolist()
+        doc = SimpleDocTemplate(buffer, pagesize=letter)
+        styles = getSampleStyleSheet()
+        elements = []
+        elements.append(Paragraph("<b>Attendance Records</b>", styles["Title"]))
+        elements.append(Spacer(1, 12))
+        table = Table(data, repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+            ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+        ]))
+        elements.append(table)
+        doc.build(elements)
+        media_type = "application/pdf"
+    buffer.seek(0)
+    return StreamingResponse(buffer, media_type=media_type, headers={"Content-Disposition": f"attachment; filename={filename}"})
