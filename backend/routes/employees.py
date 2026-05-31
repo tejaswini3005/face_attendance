@@ -28,10 +28,8 @@ from ..services.attendance import (
     update_employee_name,
     update_employee_embedding,
     get_employee_status,
-    employee_exists,
+    employee_exists,                              
     find_employee_by_embedding,
-    verify_employee_face,
-    log_attendance
 )
 
 from ..config import settings
