@@ -1,120 +1,102 @@
-import os
-import sys
-import torch
 import cv2
 import numpy as np
-from transformers import AutoModel
-from ..config import settings
-from ..utils.alignment import REFERENCE_POINTS
+import insightface
+from insightface.app import FaceAnalysis
+
 
 class CVLFaceRecognizer:
+    """
+    Drop-in replacement for CVLFace using InsightFace buffalo_l.
+    buffalo_l uses AdaFace-quality recognition trained on WebFace600K —
+    explicitly robust to lighting changes, blur, and low-res webcam input.
+    Same get_embedding() interface as before — nothing else needs to change.
+    """
+
     def __init__(self):
-        # Route directly to your offline local assets folder
-        backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        local_model_path = os.path.join(backend_dir, "models", "cvlface")
-        
-        print(f"[DEBUG] Loading local CVLFace model offline from: {local_model_path}")
-        
-        # Inject local path into sys paths for internal execution references
-        if local_model_path not in sys.path:
-            sys.path.insert(0, local_model_path)
-
-        # Force strict CPU execution context
-        self.device = torch.device("cpu")
-        
-        # Load local configuration completely isolated from the web
-        original_dir = os.getcwd()
-        os.chdir(local_model_path)
-        self.model = AutoModel.from_pretrained(
-            local_model_path,
-            local_files_only=True,
-            trust_remote_code=True
+        print("[DEBUG] Loading InsightFace buffalo_l recognizer...")
+        self.app = FaceAnalysis(
+            name="buffalo_l",
+            providers=["CPUExecutionProvider"]
         )
-        os.chdir(original_dir)
-        self.model.to(self.device)
-        self.model.eval()
+        self.app.prepare(ctx_id=-1, det_size=(640, 640))
+        # Grab only the recognition model for embedding extraction
+        self.rec_model = self.app.models.get("recognition")
+        if self.rec_model is None:
+            self.rec_model = [m for m in self.app.models.values()
+                              if hasattr(m, 'get_feat')][0]
+        print("[DEBUG] InsightFace buffalo_l loaded successfully")
 
-    def _align_face(self, face_crop_bgr, keypoints_5_rel):
+    def _align_face(self, face_crop_bgr, keypoints_5):
         """
-        Align face using 5-point landmarks if valid, otherwise use simple resize.
-        Robust fallback for poor/missing keypoints.
+        Affine-align face to 112x112 using 5-point landmarks.
+        InsightFace uses the same ArcFace reference points.
         """
-        src_pts = keypoints_5_rel.astype(np.float32)
-        dst_pts = REFERENCE_POINTS
-        
-        # Check if keypoints are valid (not NaN, within bounds, reasonable spread)
-        valid = (
-            not np.isnan(src_pts).any() and
-            np.all(src_pts >= 0) and
-            np.all(src_pts[:, 0] < face_crop_bgr.shape[1]) and
-            np.all(src_pts[:, 1] < face_crop_bgr.shape[0]) and
-            (src_pts.max(axis=0) - src_pts.min(axis=0)).min() > 5  # min 5px spread
-        )
-        
-        print(f"[ALIGN] valid={valid}, src_pts={src_pts}")
-        if not valid:
-            # Keypoints are unreliable, use simple resize
-            aligned = cv2.resize(face_crop_bgr, (112, 112))
-            h, w = face_crop_bgr.shape[:2]
-            scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
-            return aligned, src_pts * scale
-        
-        # Try affine alignment with RANSAC-like robustness
-        try:
-            tform = cv2.estimateAffinePartial2D(src_pts, dst_pts, method=cv2.LMEDS)[0]
-            if tform is None:
-                aligned = cv2.resize(face_crop_bgr, (112, 112))
-                h, w = face_crop_bgr.shape[:2]
-                scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
-                return aligned, src_pts * scale
-            
-            aligned = cv2.warpAffine(face_crop_bgr, tform, (112, 112))
-            ones = np.column_stack((src_pts, np.ones(src_pts.shape[0])))
-            kp_transformed = (tform @ ones.T).T
-            return aligned, kp_transformed
-        except Exception as e:
-            # Alignment failed, fallback to resize
-            aligned = cv2.resize(face_crop_bgr, (112, 112))
-            h, w = face_crop_bgr.shape[:2]
-            scale = np.array([112.0 / w, 112.0 / h], dtype=np.float32)
-            return aligned, src_pts * scale
+        from insightface.utils import face_align
+        kps = np.array(keypoints_5, dtype=np.float32)
+        if kps.ndim == 2 and kps.shape == (5, 2):
+            try:
+                aligned = face_align.norm_crop(face_crop_bgr, landmark=kps)
+                return aligned
+            except Exception:
+                pass
+        return cv2.resize(face_crop_bgr, (112, 112))
 
     @staticmethod
-    def _brightness_variants(img_bgr: np.ndarray):
-        """Generate 3 brightness variants for TTA. Returns list of BGR images."""
+    def _lighting_variants(img_bgr: np.ndarray):
+        """
+        Generate lighting-robust variants for TTA.
+        buffalo_l is already lighting-robust but TTA further stabilises
+        embeddings across extreme lighting changes.
+        """
         variants = [img_bgr]
+        f = img_bgr.astype(np.float32)
         gray_mean = np.mean(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY))
-        # Only add dark/bright variants when they'd actually help
-        if gray_mean < 140:  # image is darkish — add a brightened version
-            bright = np.clip(img_bgr.astype(np.float32) * 1.4, 0, 255).astype(np.uint8)
-            variants.append(bright)
-        if gray_mean > 80:   # image is brightish — add a darkened version
-            dark = np.clip(img_bgr.astype(np.float32) * 0.7, 0, 255).astype(np.uint8)
-            variants.append(dark)
+
+        # CLAHE — best single fix for uneven/patchy lighting
+        lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        l_eq = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 4)).apply(l)
+        variants.append(cv2.cvtColor(cv2.merge([l_eq, a, b]), cv2.COLOR_LAB2BGR))
+
+        if gray_mean < 150:
+            variants.append(np.clip(f * 1.6, 0, 255).astype(np.uint8))
+        if gray_mean > 70:
+            variants.append(np.clip(f * 0.6, 0, 255).astype(np.uint8))
+
         return variants
 
-    def _img_to_tensor(self, img_bgr: np.ndarray):
-        rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-        t = (rgb.astype(np.float32) / 127.5) - 1.0
-        return torch.from_numpy(np.transpose(t, (2, 0, 1))).float().unsqueeze(0).to(self.device)
-
     def get_embedding(self, face_crop_bgr, keypoints_5_rel, debug_id=None):
-        aligned_face, aligned_kps = self._align_face(face_crop_bgr, keypoints_5_rel)
+        """
+        Extract a 512-d normalised face embedding.
+        keypoints_5_rel: 5x2 landmarks relative to face_crop_bgr origin.
+        """
+        aligned = self._align_face(face_crop_bgr, keypoints_5_rel)
 
-        kps_norm = ((aligned_kps / 112.0) * 2.0) - 1.0
-        kps_tensor = torch.from_numpy(kps_norm).float().unsqueeze(0).to(self.device)
-
-        variants = self._brightness_variants(aligned_face)
+        variants = self._lighting_variants(aligned)
         embeddings = []
-        with torch.no_grad():
-            for v in variants:
-                out = self.model(self._img_to_tensor(v), kps_tensor)
-                if isinstance(out, torch.Tensor):
-                    out = out.cpu().numpy()
-                out = out.flatten()
-                out = out / (np.linalg.norm(out) + 1e-8)
-                embeddings.append(out)
+        sharpness_weights = []
 
-        # Average TTA embeddings then re-normalise
-        final = np.mean(embeddings, axis=0)
+        for v in variants:
+            # InsightFace expects BGR 112x112
+            img = cv2.resize(v, (112, 112))
+            feat = self.rec_model.get_feat(img)
+            if feat is None:
+                continue
+            feat = feat.flatten()
+            norm = np.linalg.norm(feat)
+            if norm < 1e-6:
+                continue
+            embeddings.append(feat / norm)
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            sharpness_weights.append(float(cv2.Laplacian(gray, cv2.CV_64F).var()))
+
+        if not embeddings:
+            # fallback: single pass no TTA
+            img = cv2.resize(aligned, (112, 112))
+            feat = self.rec_model.get_feat(img).flatten()
+            return feat / (np.linalg.norm(feat) + 1e-8)
+
+        weights = np.clip(sharpness_weights, 1.0, None)
+        weights = weights / weights.sum()
+        final = np.average(embeddings, axis=0, weights=weights)
         return final / (np.linalg.norm(final) + 1e-8)

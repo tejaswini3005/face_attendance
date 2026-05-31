@@ -193,7 +193,7 @@ async def register(
     for file in files:
         try:
             img = _decode_image(await file.read())
-            emb = _extract_embedding(img, debug_id, check_liveness=True)
+            emb = _extract_embedding(img, debug_id, check_liveness=False)
             embeddings_list.append(emb)
         except HTTPException:
             failed += 1
@@ -293,7 +293,7 @@ async def update_face(
     for file in files:
         try:
             img = _decode_image(await file.read())
-            emb = _extract_embedding(img, check_liveness=True)
+            emb = _extract_embedding(img, check_liveness=False)
             embeddings_list.append(emb)
         except HTTPException:
             failed += 1

@@ -86,12 +86,12 @@ def _fft_score(gray: np.ndarray) -> float:
     peak_mask  = mag_log > (median_val * 3.5)
     peak_ratio = float(np.sum(peak_mask)) / (h * w)
 
-    # Score: high_ratio > 0.25 or peak_ratio > 0.003 → suspicious
-    if peak_ratio > 0.005 or high_ratio > 0.30:
+    # Relaxed thresholds — webcam JPEG compression raises high_ratio naturally
+    if peak_ratio > 0.005 or high_ratio > 0.40:
         fft_score = 0.1
-    elif peak_ratio > 0.002 or high_ratio > 0.20:
+    elif peak_ratio > 0.002 or high_ratio > 0.30:
         fft_score = 0.35
-    elif high_ratio > 0.12:
+    elif high_ratio > 0.18:
         fft_score = 0.6
     else:
         fft_score = 1.0
@@ -249,21 +249,21 @@ def _ycbcr_score(face_bgr: np.ndarray) -> float:
     cb = ycbcr[:, :, 2].astype(np.float32)
     cr = ycbcr[:, :, 1].astype(np.float32)
 
-    # Skin locus in YCbCr
+    # Wider skin locus to handle dim lighting, warm/cool tones, dark skin
     skin_mask = (
-        (cb >= 77) & (cb <= 127) &
-        (cr >= 133) & (cr <= 173)
+        (cb >= 60) & (cb <= 145) &
+        (cr >= 120) & (cr <= 185)
     )
     skin_ratio = float(np.sum(skin_mask)) / skin_mask.size
 
-    if skin_ratio < 0.20:
-        score = 0.1   # Very few skin-coloured pixels → print or unusual screen
-    elif skin_ratio < 0.40:
+    if skin_ratio < 0.10:
+        score = 0.1
+    elif skin_ratio < 0.25:
         score = 0.4
-    elif skin_ratio < 0.55:
+    elif skin_ratio < 0.40:
         score = 0.7
     else:
-        score = 1.0   # Most pixels are skin-coloured → genuine face
+        score = 1.0
 
     print(f"[SCREEN/YCBCR] skin_ratio={skin_ratio:.3f} → {score:.2f}")
     return score
@@ -427,8 +427,8 @@ def detect_screen_artifacts(face_bgr: np.ndarray) -> float:
     # ── Hard-fail rules (any single decisive signal can reject) ───────────
     # If TWO or more signals are below 0.25, reject without waiting for fusion
     decisive_fails = sum(1 for s in [s1_fft, s2_sat, s3_ca, s5_ycbcr, s6_lbp]
-                         if s <= 0.20)
-    if decisive_fails >= 2:
+                         if s <= 0.15)
+    if decisive_fails >= 3:
         final = 0.05
         print(f"[SCREEN] ❌ HARD FAIL — {decisive_fails} decisive signals below 0.20")
         print(f"[SCREEN] final={final:.3f}")

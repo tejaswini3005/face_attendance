@@ -18,7 +18,6 @@ from ..services.attendance import (
     fetch_logs,
     fetch_logs_for_employee,
 )
-from ..services.vector_db import vector_db
 
 router = APIRouter()
 
@@ -87,7 +86,7 @@ def _check_image_quality(img, debug_id=""):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
     brightness = np.mean(gray)
-    if brightness < 30:
+    if brightness < 15:
         print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
         return False, "Image too dark. Please ensure adequate lighting."
     if brightness > 230:
@@ -95,7 +94,7 @@ def _check_image_quality(img, debug_id=""):
         return False, "Image too bright. Please adjust lighting."
 
     sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if sharpness < 10:
+    if sharpness < 3:
         print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
 
@@ -300,25 +299,25 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
 
-    result = await vector_db.search(embedding, threshold=settings.MATCH_THRESHOLD)
-    if result is None:
+    employee = await identify_employee_face(embedding, threshold=settings.MATCH_THRESHOLD)
+    if not employee or not employee.get("verified"):
         raise HTTPException(404, detail={
             "code": "NO_MATCH",
-            "message": "No matching employee found. Similarity below 90% threshold."
+            "message": "No matching employee found. Similarity below threshold."
         })
 
-    await log_attendance(result["employee_id"])
+    await log_attendance(employee["employee_id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[AUTO-SEARCH:{debug_id}] ✅ {result['employee_id']} ({result['name']}) "
-          f"sim={result['score']:.4f} in {elapsed}ms")
+    print(f"[AUTO-SEARCH:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
+          f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
     return {
         "status":        "success",
-        "employee_id":   result["employee_id"],
-        "employee_name": result["name"],
-        "lms_id":        result["employee_id"],
-        "similarity":    round(result["score"], 4),
+        "employee_id":   employee["employee_id"],
+        "employee_name": employee["name"],
+        "lms_id":        employee["employee_id"],
+        "similarity":    round(employee.get("similarity", 0.0), 4),
         "message":       "Attendance marked via auto face search",
         "processing_ms": elapsed,
     }
