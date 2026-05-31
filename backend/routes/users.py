@@ -1,6 +1,7 @@
 # backend/routes/users.py
 
 from fastapi import APIRouter, Depends, HTTPException, Form
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -90,6 +91,7 @@ async def create_user(
 # ---------------------------------------------------------------------------
 # List Users
 # ---------------------------------------------------------------------------
+
 
 @router.get("/admin/users")
 async def list_users(
@@ -260,4 +262,50 @@ async def delete_user(
     return {
         "message":
             "User deleted successfully"
+    }
+
+# ---------------------------------------------------------------------------
+# Search Employee (Tejaswini's Endpoint)
+# ---------------------------------------------------------------------------
+
+@router.get("/admin/search/{employee_id}")
+async def search_employee(
+    employee_id: str,
+    db: AsyncSession = Depends(get_db),
+    _ = Depends(require_role("super"))
+):
+    """Search employee by LMS ID — returns registration and attendance status."""
+
+    # Check if employee exists
+    emp_result = await db.execute(
+        text("SELECT name, created_at FROM employees WHERE employee_id = :eid"),
+        {"eid": employee_id}
+    )
+    employee = emp_result.fetchone()
+
+    if not employee:
+        raise HTTPException(404, detail={
+            "code": "NOT_FOUND",
+            "message": f"No employee found with LMS ID {employee_id}"
+        })
+
+    # Check latest attendance log (table uses 'timestamp' column)
+    log_result = await db.execute(
+        text("""
+            SELECT timestamp FROM attendance_logs
+            WHERE employee_id = :eid
+            ORDER BY timestamp DESC
+            LIMIT 1
+        """),
+        {"eid": employee_id}
+    )
+    log = log_result.fetchone()
+
+    return {
+        "employee_id": employee_id,
+        "name":        employee[0],
+        "exists":      True,
+        "verified":    log is not None,
+        "timestamp":   str(log[0]) if log else None,
+        "created_at":  str(employee[1]),
     }
