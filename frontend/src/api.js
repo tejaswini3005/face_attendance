@@ -50,7 +50,7 @@ api.interceptors.request.use(
     console.log(`➡️ ${config.method?.toUpperCase()} ${config.url}`);
     return config;
   },
-  (error) => Promise.reject(error)
+  (error) => Promise.reject(error),
 );
 
 api.interceptors.response.use(
@@ -61,17 +61,26 @@ api.interceptors.response.use(
   (error) => {
     console.error("❌ API ERROR:", extractError(error));
     return Promise.reject(error);
-  }
+  },
 );
-export const exportAttendance = (format = "csv") => {
-  const url = `${api.defaults.baseURL}/attendance/export?format=${format}`;
-  // Trigger download
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `attendance.${format}`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+
+export const exportAttendance = async (format = "csv") => {
+  try {
+    const res = await api.get(`attendance/export?format=${format}`, {
+      responseType: "blob",
+    });
+    const ext = format === "excel" ? "xlsx" : format;
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `attendance.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error("Export failed:", err);
+  }
 };
 
 export default api;

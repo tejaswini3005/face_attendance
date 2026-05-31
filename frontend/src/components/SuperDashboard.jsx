@@ -200,7 +200,7 @@ function SuperDashboard({ setUser }) {
           </button>
         </div>
 
-        <AttendanceDashboard canModify={true} />
+        <AttendanceDashboard canModify={true} showManualEntry={true} showExport={true} />
 
         {/* Search Card */}
         <div className={styles.card}>

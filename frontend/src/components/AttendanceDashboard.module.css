@@ -650,3 +650,22 @@
 .deleteLogBtn:active {
   transform: scale(1);
 }
+
+/* select matches .input styling */
+.select {
+  padding: 0.6rem 1rem;
+  background: white;
+  border: 1px solid #ecdccd;
+  border-radius: 1rem;
+  font-size: 0.85rem;
+  color: #2c2b28;
+  outline: none;
+  cursor: pointer;
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  transition: border-color 0.15s ease;
+}
+.select:focus {
+  border-color: #e67e22;
+}

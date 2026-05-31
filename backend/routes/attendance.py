@@ -7,6 +7,7 @@ import uuid
 import time
 from typing import Optional, List
 
+from ..auth import require_permission, get_current_user
 from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
@@ -408,20 +409,24 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 # ---------------------------------------------------------------------------
 
 @router.get("/logs")
-async def get_attendance_logs():
-    return await fetch_logs()
+async def get_attendance_logs(current_user: dict = Depends(get_current_user)):
+    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
+    return await fetch_logs(dealer_id=dealer_id)
 
 
 @router.get("/logs/{employee_id}")
-async def get_employee_logs(employee_id: str):
-    logs = await fetch_logs_for_employee(employee_id)
+async def get_employee_logs(
+    employee_id: str,
+    current_user: dict = Depends(get_current_user)
+):
+    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
+    logs = await fetch_logs_for_employee(employee_id, dealer_id=dealer_id)
     if logs is None:
         raise HTTPException(404, detail={
             "code": "NOT_FOUND",
             "message": f"No logs found for employee {employee_id}"
         })
     return logs
-
 
 # ── Manual Log Modification Routes ──────────────────────────────────────────
 
@@ -466,12 +471,11 @@ async def delete_log_route(
     if not success:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log with ID {log_id} not found."})
     return {"status": "success", "message": "Log deleted successfully."}
+
 @router.get("/export")
-async def export_attendance(format: str = "csv"):
-    """Export attendance logs in CSV, Excel, or PDF format.
-    Returns a streamed file response.
-    """
-    logs = await fetch_logs()
+async def export_attendance(format: str = "csv", current_user: dict = Depends(get_current_user)):
+    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
+    logs = await fetch_logs(dealer_id=dealer_id)
     if not logs:
         raise HTTPException(status_code=404, detail="No attendance logs found")
 

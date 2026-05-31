@@ -7,7 +7,6 @@ import Spinner from "./common/Spinner";
 import { useEmployees } from "../hooks/useEmployees";
 import api, { clearAuth, extractError } from "../api";
 import styles from "./DealerDashboard.module.css";
-import ReportsPanel from "./ReportsPanel";
 import AttendanceDashboard from "./AttendanceDashboard";
 import { FaceUpdateModal } from "./FaceUpdateModal";
 
@@ -27,6 +26,83 @@ function safeErrorMsg(err) {
     return err.message || err.detail || JSON.stringify(err);
   }
   return String(err);
+}
+
+/* ─────────────────────────────────────────────
+   ManualAttendanceForm — standalone component
+   Used only in "Modify Attendance" mode
+───────────────────────────────────────────── */
+function ManualAttendanceForm() {
+  const [manualEmpId, setManualEmpId] = useState("");
+  const [manualStatus, setManualStatus] = useState("present");
+  const [manualMsg, setManualMsg] = useState("");
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(manualEmpId)) {
+      setManualMsg("❌ LMS ID must be exactly 6 digits.");
+      return;
+    }
+    try {
+      await api.post("attendance/logs", {
+        employee_id: manualEmpId,
+        status: manualStatus,
+      });
+      setManualMsg("✅ Attendance manually logged successfully!");
+      setManualEmpId("");
+      setTimeout(() => setManualMsg(""), 3000);
+    } catch (err) {
+      setManualMsg(`❌ Failed: ${extractError(err)}`);
+    }
+  };
+
+  return (
+    <div className={styles.manualFormCard}>
+      <h4 className={styles.manualFormTitle}>✏️ Log Manual Attendance</h4>
+      <form onSubmit={handleSubmit} className={styles.manualForm}>
+        <div className={styles.manualInputGroup}>
+          <label className={styles.label}>6-Digit LMS ID</label>
+          <input
+            type="text"
+            placeholder="e.g. 123456"
+            maxLength="6"
+            value={manualEmpId}
+            onChange={(e) => setManualEmpId(e.target.value.replace(/\D/g, ""))}
+            className={styles.input}
+            required
+          />
+        </div>
+        <div className={styles.manualInputGroup}>
+          <label className={styles.label}>Biometric Status</label>
+          <select
+            value={manualStatus}
+            onChange={(e) => setManualStatus(e.target.value)}
+            className={styles.select}
+          >
+            <option value="present">Present</option>
+            <option value="late">Late</option>
+            <option value="absent">Absent</option>
+          </select>
+        </div>
+        <button type="submit" className={styles.manualBtn}>
+          Log Attendance
+        </button>
+      </form>
+      {manualMsg && (
+        <p
+          style={{
+            marginTop: "10px",
+            fontSize: "0.85rem",
+            fontWeight: "600",
+            color: manualMsg.startsWith("❌") ? "#b91c1c" : "#15803d",
+            margin: "10px 0 0 0",
+          }}
+        >
+          {manualMsg}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /* ─────────────────────────────────────────────
@@ -90,7 +166,6 @@ function AttendanceVerifier() {
     }
   }, [cameraActive]);
 
-  // chinmay : optimised capture and verify function 
   const captureAndVerify = async () => {
     if (!videoRef.current || capturing) return;
 
@@ -99,7 +174,6 @@ function AttendanceVerifier() {
 
     const video = videoRef.current;
 
-    // Dynamically wait if the camera stream is still initializing its frames
     let attempts = 0;
     while ((video.videoWidth === 0 || video.readyState < 2) && attempts < 15) {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -107,16 +181,12 @@ function AttendanceVerifier() {
     }
 
     const canvas = document.createElement("canvas");
-
     canvas.width = video.videoWidth || 1280;
     canvas.height = video.videoHeight || 720;
-
     const ctx = canvas.getContext("2d");
 
-    // SINGLE IMAGE CAPTURE
     ctx.drawImage(video, 0, 0);
 
-    // If it was just warming up, add a small delay and redraw to ensure auto-exposure completed
     if (attempts > 0) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       ctx.drawImage(video, 0, 0);
@@ -125,10 +195,8 @@ function AttendanceVerifier() {
     try {
       let res;
 
-      // LMS Verification
       if (mode === MODE_LMS) {
         const b64 = canvas.toDataURL("image/jpeg", 0.95);
-
         res = await api.post("attendance/verify", {
           employee_id: lmsInput.trim(),
           image: b64,
@@ -136,33 +204,22 @@ function AttendanceVerifier() {
           capture_mode: "single_image_verification",
         });
       } else {
-        // AUTO SEARCH VERIFICATION
         const blob = await new Promise((resolve) =>
           canvas.toBlob(resolve, "image/jpeg", 0.95),
         );
-
         const fd = new FormData();
-
         fd.append("file", blob, "verification_capture.jpg");
-
         fd.append("capture_timestamp", new Date().toISOString());
-
         fd.append("capture_mode", "single_image_verification");
-
         res = await api.post("attendance/auto-search", fd);
       }
 
       stopCamera();
-
-      setResult({
-        success: true,
-        ...res.data,
-      });
+      setResult({ success: true, ...res.data });
+      window.dispatchEvent(new CustomEvent("attendance:verified"));
     } catch (err) {
       const detail = err?.response?.data?.detail;
-
       const msg = safeErrorMsg(detail) || err?.message || "Verification failed";
-
       setResult({ error: msg });
     } finally {
       setCapturing(false);
@@ -178,7 +235,6 @@ function AttendanceVerifier() {
 
   return (
     <div className={styles.verifySection}>
-      {/* Mode Toggle */}
       <div className={styles.modeToggle}>
         <button
           className={`${styles.modeBtn} ${mode === MODE_LMS ? styles.modeBtnActive : ""}`}
@@ -202,14 +258,12 @@ function AttendanceVerifier() {
         </button>
       </div>
 
-      {/* Mode description */}
       <p className={styles.modeDesc}>
         {mode === MODE_LMS
           ? "Enter your LMS ID, activate the camera, then capture to verify."
           : "Capture face directly — system searches the vector database automatically (≥ 90% similarity)."}
       </p>
 
-      {/* LMS Input (Mode 1 only) */}
       {mode === MODE_LMS && (
         <div className={styles.lmsRow}>
           <input
@@ -231,10 +285,8 @@ function AttendanceVerifier() {
         </div>
       )}
 
-      {/* Camera Error */}
       {camError && <p className={styles.camError}>⚠️ {camError}</p>}
 
-      {/* Camera Portal */}
       {cameraActive && !result && (
         <div className={styles.cameraPortal}>
           <div className={styles.videoWrapper}>
@@ -269,7 +321,6 @@ function AttendanceVerifier() {
         </div>
       )}
 
-      {/* Result */}
       {result && (
         <div
           className={`${styles.resultCard} ${result.error ? styles.resultError : styles.resultSuccess}`}
@@ -343,11 +394,9 @@ function DealerDashboard({ setUser }) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
 
-  // Permission state
   const [permissions, setPermissions] = useState([]);
 
   useEffect(() => {
-    // Fetch permissions immediately
     const fetchPermissions = () => {
       api
         .get("my-permissions")
@@ -356,11 +405,7 @@ function DealerDashboard({ setUser }) {
     };
 
     fetchPermissions();
-
-    // Re-fetch every 5 seconds automatically
     const interval = setInterval(fetchPermissions, 5000);
-
-    
     return () => clearInterval(interval);
   }, []);
 
@@ -417,7 +462,7 @@ function DealerDashboard({ setUser }) {
             fontSize: "0.85rem",
             fontWeight: "600",
             cursor: "pointer",
-            transition: "all 0.2s ease"
+            transition: "all 0.2s ease",
           }}
         >
           Update Face
@@ -526,14 +571,40 @@ function DealerDashboard({ setUser }) {
             </button>
             <h2>Attendance Reports</h2>
           </div>
-          <ReportsPanel />
+          {/* Main menu — read-only attendance view, no manual entry */}
+          <AttendanceDashboard
+            canModify={false}
+            showManualEntry={false}
+            showExport={can("access_reports")}
+          />
         </div>
       </div>
     );
   }
 
-  // ---- Attendance mode ----
+  // ---- Attendance mode (read-only, no manual entry) ----
   if (mode === "attendance") {
+    return (
+      <div className={styles.screen}>
+        <div className={styles.screenContainer}>
+          <div className={styles.screenHeader}>
+            <button onClick={() => setMode(null)} className={styles.backButton}>
+              ‹
+            </button>
+            <h2>Attendance</h2>
+          </div>
+          <AttendanceDashboard
+            canModify={false}
+            showManualEntry={false}
+            showExport={can("access_reports")}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // ---- Modify Attendance mode (manual log form only) ----
+  if (mode === "modify_attendance") {
     return (
       <div className={styles.screen}>
         <div className={styles.screenContainer}>
@@ -543,7 +614,7 @@ function DealerDashboard({ setUser }) {
             </button>
             <h2>Modify Attendance</h2>
           </div>
-          <AttendanceDashboard canModify={can("modify_attendance")} />
+          <ManualAttendanceForm />
         </div>
       </div>
     );
@@ -562,9 +633,13 @@ function DealerDashboard({ setUser }) {
             Logout
           </button>
         </div>
+
         <div className={styles.menuGrid}>
           {can("admin_controls") && (
-            <button onClick={() => setMode("verify")} className={styles.menuCard}>
+            <button
+              onClick={() => setMode("verify")}
+              className={styles.menuCard}
+            >
               ✅ Verify Attendance
             </button>
           )}
@@ -594,7 +669,7 @@ function DealerDashboard({ setUser }) {
           )}
           {can("modify_attendance") && (
             <button
-              onClick={() => setMode("attendance")}
+              onClick={() => setMode("modify_attendance")}
               className={styles.menuCard}
             >
               ✏️ Modify Attendance

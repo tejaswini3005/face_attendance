@@ -168,7 +168,13 @@ function EmptyState({ message }) {
   );
 }
 
-export default function AttendanceDashboard({ canModify }) {
+// showManualEntry — controls visibility of the manual log entry form
+// canModify      — controls inline status editing and delete buttons
+export default function AttendanceDashboard({
+  canModify,
+  showManualEntry = false,
+  showExport = false,
+}) {
   const {
     logs,
     employeeLogs,
@@ -259,7 +265,12 @@ export default function AttendanceDashboard({ canModify }) {
   };
 
   const handleDeleteLog = async (logId) => {
-    if (!window.confirm("Are you sure you want to permanently delete this attendance record?")) return;
+    if (
+      !window.confirm(
+        "Are you sure you want to permanently delete this attendance record?",
+      )
+    )
+      return;
     try {
       await api.delete(`attendance/logs/${logId}`);
       fetchLogs();
@@ -278,7 +289,10 @@ export default function AttendanceDashboard({ canModify }) {
       return;
     }
     try {
-      await api.post("attendance/logs", { employee_id: manualEmpId, status: manualStatus });
+      await api.post("attendance/logs", {
+        employee_id: manualEmpId,
+        status: manualStatus,
+      });
       setManualMsg("✅ Attendance manually logged successfully!");
       setManualEmpId("");
       fetchLogs();
@@ -310,11 +324,32 @@ export default function AttendanceDashboard({ canModify }) {
         >
           <span className={loading ? styles.spinIcon : ""}>↻</span> Refresh
         </button>
-        <div className={styles.exportButtons} style={{ display: "flex", gap: "8px", marginLeft: "12px" }}>
-          <button onClick={() => exportAttendance('csv')} className={styles.refreshBtn}>Export CSV</button>
-          <button onClick={() => exportAttendance('excel')} className={styles.refreshBtn}>Export Excel</button>
-          <button onClick={() => exportAttendance('pdf')} className={styles.refreshBtn}>Export PDF</button>
-        </div>
+
+        {showExport && (
+          <div
+            className={styles.exportButtons}
+            style={{ display: "flex", gap: "8px", marginLeft: "12px" }}
+          >
+            <button
+              onClick={() => exportAttendance("csv")}
+              className={styles.refreshBtn}
+            >
+              Export CSV
+            </button>
+            <button
+              onClick={() => exportAttendance("excel")}
+              className={styles.refreshBtn}
+            >
+              Export Excel
+            </button>
+            <button
+              onClick={() => exportAttendance("pdf")}
+              className={styles.refreshBtn}
+            >
+              Export PDF
+            </button>
+          </div>
+        )}
       </div>
 
       <div className={styles.tabBar}>
@@ -334,8 +369,8 @@ export default function AttendanceDashboard({ canModify }) {
 
       <StatusBanner message={error} onDismiss={() => setError("")} />
 
-      {/* Manual Entry Form Card */}
-      {canModify && (
+      {/* Manual Entry Form — only shown when showManualEntry=true */}
+      {showManualEntry && (
         <div className={styles.manualFormCard}>
           <h4 className={styles.manualFormTitle}>✏️ Log Manual Attendance</h4>
           <form onSubmit={handleManualLogSubmit} className={styles.manualForm}>
@@ -346,7 +381,9 @@ export default function AttendanceDashboard({ canModify }) {
                 placeholder="e.g. 123456"
                 maxLength="6"
                 value={manualEmpId}
-                onChange={(e) => setManualEmpId(e.target.value.replace(/\D/g, ""))}
+                onChange={(e) =>
+                  setManualEmpId(e.target.value.replace(/\D/g, ""))
+                }
                 className={styles.input}
                 required
               />
@@ -368,7 +405,15 @@ export default function AttendanceDashboard({ canModify }) {
             </button>
           </form>
           {manualMsg && (
-            <p style={{ marginTop: "10px", fontSize: "0.85rem", fontWeight: "600", color: manualMsg.startsWith("❌") ? "#b91c1c" : "#15803d", margin: "10px 0 0 0" }}>
+            <p
+              style={{
+                marginTop: "10px",
+                fontSize: "0.85rem",
+                fontWeight: "600",
+                color: manualMsg.startsWith("❌") ? "#b91c1c" : "#15803d",
+                margin: "10px 0 0 0",
+              }}
+            >
               {manualMsg}
             </p>
           )}

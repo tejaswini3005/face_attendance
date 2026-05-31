@@ -300,8 +300,17 @@ async def log_attendance(
 
             raise e
 
-async def fetch_logs_for_employee(employee_id: str):
+async def fetch_logs_for_employee(employee_id: str, dealer_id: str = None):
     async with AsyncSessionLocal() as session:
+        # If dealer, verify this employee belongs to them
+        if dealer_id:
+            ownership = await session.execute(
+                text("SELECT 1 FROM employees WHERE employee_id = :eid AND dealer_id = :did"),
+                {"eid": employee_id, "did": dealer_id}
+            )
+            if not ownership.fetchone():
+                return None  # Employee not found under this dealer
+
         result = await session.execute(
             text("""
                 SELECT id, employee_id, status, timestamp
@@ -319,29 +328,33 @@ async def fetch_logs_for_employee(employee_id: str):
             for r in rows
         ]
 
-async def fetch_logs(limit: int = 100):
+async def fetch_logs(limit: int = 100, dealer_id: str = None):
     async with AsyncSessionLocal() as session:
-        result = await session.execute(
-            text(
-                """
-                SELECT id, employee_id, status, timestamp
-                FROM attendance_logs
-                ORDER BY timestamp DESC
-                LIMIT :limit
-                """
-            ),
-            {"limit": limit}
-        )
-
+        if dealer_id:
+            result = await session.execute(
+                text("""
+                    SELECT al.id, al.employee_id, al.status, al.timestamp
+                    FROM attendance_logs al
+                    JOIN employees e ON al.employee_id = e.employee_id
+                    WHERE e.dealer_id = :dealer_id
+                    ORDER BY al.timestamp DESC
+                    LIMIT :limit
+                """),
+                {"limit": limit, "dealer_id": dealer_id}
+            )
+        else:
+            result = await session.execute(
+                text("""
+                    SELECT id, employee_id, status, timestamp
+                    FROM attendance_logs
+                    ORDER BY timestamp DESC
+                    LIMIT :limit
+                """),
+                {"limit": limit}
+            )
         rows = result.fetchall()
-
         return [
-            {
-                "id": r[0],
-                "employee_id": r[1],
-                "status": r[2],
-                "timestamp": str(r[3])
-            }
+            {"id": r[0], "employee_id": r[1], "status": r[2], "timestamp": str(r[3])}
             for r in rows
         ]
 

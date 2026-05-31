@@ -9,8 +9,8 @@ class Settings(BaseSettings):
     # PostgreSQL
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
-    DB_USER: str = "chinmayghodake"
-    DB_PASSWORD: str = "Mahi7781"
+    DB_USER: str = "attendance_user"
+    DB_PASSWORD: str = "strongpassword"
     DB_NAME: str = "attendance"
 
     # Qdrant
