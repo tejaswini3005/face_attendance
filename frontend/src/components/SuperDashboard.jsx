@@ -29,7 +29,7 @@ function safeErrorMsg(err) {
 /* ─────────────────────────────────────────────
    SuperDashboard – main component
 ───────────────────────────────────────────── */
-function SuperDashboard({ setUser }) {
+function SuperDashboard({ user, setUser }) {
   const {
     employees,
     loading,
@@ -195,12 +195,24 @@ function SuperDashboard({ setUser }) {
             <h1 className={styles.title}>Super Dashboard</h1>
             <p className={styles.sub}>Full system administration</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutBtn}>
-            Logout
-          </button>
+          <div className={styles.headerRight}>
+            <div className={styles.userBadge}>
+              <div className={styles.userAvatar}>
+                {user?.username?.[0]?.toUpperCase() ?? "?"}
+              </div>
+              <span className={styles.userName}>{user?.username}</span>
+            </div>
+            <button onClick={handleLogout} className={styles.logoutBtn}>
+              Logout
+            </button>
+          </div>
         </div>
 
-        <AttendanceDashboard canModify={true} showManualEntry={true} showExport={true} />
+        <AttendanceDashboard
+          canModify={true}
+          showManualEntry={true}
+          showExport={true}
+        />
 
         {/* Search Card */}
         <div className={styles.card}>
@@ -368,7 +380,7 @@ function SuperDashboard({ setUser }) {
                   <th>ID</th>
                   <th>Username</th>
                   <th>Role</th>
-                 
+
                   <th>Created</th>
                   <th></th>
                 </tr>
@@ -379,7 +391,7 @@ function SuperDashboard({ setUser }) {
                     <td>{u.id}</td>
                     <td>{u.username}</td>
                     <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                   
+
                     <td>{new Date(u.created_at).toLocaleString()}</td>
                     <td>
                       <button
