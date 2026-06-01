@@ -589,3 +589,98 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* chinmay : UI for mobile  */
+
+.permissionsColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 768px) {
+
+  /* Layout */
+  .dashboard {
+    padding: 1rem 0.75rem;
+  }
+
+  .container {
+    max-width: 100%;
+  }
+
+  .card {
+    padding: 1rem;
+  }
+
+  /* Header */
+  .header {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 1rem;
+  }
+
+  .title {
+    font-size: 1.5rem;
+  }
+
+  .headerRight {
+    width: 100%;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .userBadge {
+    margin: 0 auto;
+  }
+
+  .logoutBtn {
+    width: 220px;
+    margin: 0 auto;
+  }
+
+  /* System Users form */
+  .userFormRow {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+
+  .input,
+  .select {
+    width: 100%;
+    min-height: 50px;
+    font-size: 16px;
+    box-sizing: border-box;
+    flex: none;
+  }
+
+  .userFormRow > div {
+    width: 100%;
+  }
+
+  .userFormRow label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+
+  .primaryBtn {
+    width: 100%;
+    min-height: 52px;
+  }
+
+  /* Tables */
+  .tableResponsive {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .userTable {
+    min-width: 700px;
+  }
+}

@@ -267,3 +267,33 @@
   border-radius: 1.5rem;
   color: #bc9a78;
 }
+
+/* chinmay: UI for mobile  */
+
+@media (max-width: 768px) {
+  .dashboard,
+  .screen {
+    padding: 1rem 0.75rem;
+  }
+
+  .dashboardHeader {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .mainTitle {
+    font-size: 1.35rem;
+  }
+
+  .screenContainer {
+    max-width: 100%;
+  }
+
+  .input {
+    width: 100%;
+  }
+
+  .logoutButton {
+    width: 100%;
+  }
+}

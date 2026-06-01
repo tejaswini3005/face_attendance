@@ -311,9 +311,7 @@ function SuperDashboard({ user, setUser }) {
               onChange={(e) => setNewPassword(e.target.value)}
               className={styles.input}
             />
-            <div
-              style={{ display: "flex", flexDirection: "column", gap: "6px" }}
-            >
+            <div className={styles.permissionsColumn}>
               <label>
                 <input
                   type="checkbox"

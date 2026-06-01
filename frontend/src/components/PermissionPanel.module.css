@@ -247,3 +247,30 @@
 .doneBtn:hover {
   background: #cf6d17;
 }
+
+/* chinmay : UI for mobile  */
+@media (max-width: 768px) {
+  .permissionsGrid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .userHeader {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .modalBox {
+    width: 95%;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+
+  .doneBtn {
+    width: 100%;
+  }
+
+  table {
+    display: block;
+    overflow-x: auto;
+  }
+}

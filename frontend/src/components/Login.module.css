@@ -114,3 +114,19 @@
   background: #d9c2a8;
   cursor: not-allowed;
 }
+
+/* chinmay : UI for mobile */
+@media (max-width: 768px) {
+  .loginCard {
+    width: 100%;
+    padding: 1.5rem;
+  }
+
+  .input {
+    width: 100%;
+  }
+
+  .button {
+    width: 100%;
+  }
+}

@@ -321,3 +321,28 @@
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* chinmay : UI for mobile  */
+@media (max-width: 768px) {
+  .grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .row {
+    grid-template-columns: 1fr !important;
+  }
+
+  .card {
+    padding: 1rem;
+  }
+
+  .settingItem {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .submitBtn {
+    width: 100%;
+  }
+}
