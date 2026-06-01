@@ -299,3 +299,81 @@ async def get_employee_logs(employee_id: str):
         })
     return logs
 
+
+
+@router.get('/spoof-stats')
+async def get_spoof_stats():
+    from ..database import AsyncSessionLocal
+    from sqlalchemy import text
+    async with AsyncSessionLocal() as session:
+        weekly = await session.execute(text('''
+            SELECT DATE(timestamp) as day, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'SPOOF_DETECTED'
+            AND timestamp >= NOW() - INTERVAL '7 days'
+            GROUP BY DATE(timestamp) ORDER BY day
+        '''))
+        monthly = await session.execute(text('''
+            SELECT TO_CHAR(timestamp, 'YYYY-MM') as month, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'SPOOF_DETECTED'
+            AND timestamp >= NOW() - INTERVAL '6 months'
+            GROUP BY TO_CHAR(timestamp, 'YYYY-MM') ORDER BY month
+        '''))
+        total = await session.execute(text('''
+            SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'SPOOF_DETECTED'
+        '''))
+        success_total = await session.execute(text('''
+            SELECT COUNT(*) FROM verification_logs WHERE success = true
+        '''))
+        weekly_rows = [{'day': str(r[0]), 'attempts': r[1]} for r in weekly.fetchall()]
+        monthly_rows = [{'month': r[0], 'attempts': r[1]} for r in monthly.fetchall()]
+        total_spoof = total.scalar()
+        total_success = success_total.scalar()
+        return {
+            'weekly': weekly_rows,
+            'monthly': monthly_rows,
+            'total_spoof_attempts': total_spoof,
+            'total_successful': total_success,
+            'spoof_rate': round((total_spoof / (total_spoof + total_success) * 100), 1) if (total_spoof + total_success) > 0 else 0
+        }
+
+
+
+@router.get('/spoof-stats')
+async def get_spoof_stats():
+    from ..database import AsyncSessionLocal
+    from sqlalchemy import text
+    async with AsyncSessionLocal() as session:
+        weekly = await session.execute(text('''
+            SELECT DATE(timestamp) as day, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'SPOOF_DETECTED'
+            AND timestamp >= NOW() - INTERVAL '7 days'
+            GROUP BY DATE(timestamp) ORDER BY day
+        '''))
+        monthly = await session.execute(text('''
+            SELECT TO_CHAR(timestamp, 'YYYY-MM') as month, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'SPOOF_DETECTED'
+            AND timestamp >= NOW() - INTERVAL '6 months'
+            GROUP BY TO_CHAR(timestamp, 'YYYY-MM') ORDER BY month
+        '''))
+        total = await session.execute(text('''
+            SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'SPOOF_DETECTED'
+        '''))
+        success_total = await session.execute(text('''
+            SELECT COUNT(*) FROM verification_logs WHERE success = true
+        '''))
+        weekly_rows = [{'day': str(r[0]), 'attempts': r[1]} for r in weekly.fetchall()]
+        monthly_rows = [{'month': r[0], 'attempts': r[1]} for r in monthly.fetchall()]
+        total_spoof = total.scalar()
+        total_success = success_total.scalar()
+        return {
+            'weekly': weekly_rows,
+            'monthly': monthly_rows,
+            'total_spoof_attempts': total_spoof,
+            'total_successful': total_success,
+            'spoof_rate': round((total_spoof / (total_spoof + total_success) * 100), 1) if (total_spoof + total_success) > 0 else 0
+        }
+

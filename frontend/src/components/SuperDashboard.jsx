@@ -9,6 +9,7 @@ import { useEmployees } from "../hooks/useEmployees";
 import api, { clearAuth, extractError } from "../api";
 import styles from "./SuperDashboard.module.css";
 import AttendanceDashboard from "./AttendanceDashboard";
+import SpoofDashboard from "./SpoofDashboard";
 import PermissionPanel from "./PermissionPanel";
 
 /* ─────────────────────────────────────────────
@@ -200,7 +201,12 @@ function SuperDashboard({ setUser }) {
           </button>
         </div>
 
-        <AttendanceDashboard canModify={true} showManualEntry={true} showExport={true} />
+        <SpoofDashboard />
+        <AttendanceDashboard
+          canModify={true}
+          showManualEntry={true}
+          showExport={true}
+        />
 
         {/* Search Card */}
         <div className={styles.card}>
@@ -368,7 +374,7 @@ function SuperDashboard({ setUser }) {
                   <th>ID</th>
                   <th>Username</th>
                   <th>Role</th>
-                 
+
                   <th>Created</th>
                   <th></th>
                 </tr>
@@ -379,7 +385,7 @@ function SuperDashboard({ setUser }) {
                     <td>{u.id}</td>
                     <td>{u.username}</td>
                     <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                   
+
                     <td>{new Date(u.created_at).toLocaleString()}</td>
                     <td>
                       <button
