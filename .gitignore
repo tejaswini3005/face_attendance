@@ -71,3 +71,4 @@ frontend/node_modules/
 storage.sqlite
 Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing
 Silent-Face-Anti-Spoofing/resources
+"qdrant_data/" 
