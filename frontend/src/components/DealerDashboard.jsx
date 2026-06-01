@@ -381,7 +381,7 @@ function AttendanceVerifier() {
 /* ─────────────────────────────────────────────
    DealerDashboard – main component
 ───────────────────────────────────────────── */
-function DealerDashboard({ setUser }) {
+function DealerDashboard({ user, setUser }) {
   const [mode, setMode] = useState(null);
   const {
     employees,
@@ -629,9 +629,17 @@ function DealerDashboard({ setUser }) {
             <h1>Dealer Dashboard</h1>
             <p>Attendance management</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutButton}>
-            Logout
-          </button>
+          <div className={styles.headerRight}>
+            <div className={styles.userBadge}>
+              <div className={styles.userAvatar}>
+                {user.username?.[0]?.toUpperCase() ?? "?"}
+              </div>
+              <span className={styles.userName}>{user.username}</span>
+            </div>
+            <button onClick={handleLogout} className={styles.logoutButton}>
+              Logout
+            </button>
+          </div>
         </div>
 
         <div className={styles.menuGrid}>

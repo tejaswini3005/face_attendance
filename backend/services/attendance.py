@@ -599,3 +599,11 @@ async def find_employee_by_embedding(embedding, threshold: float = MIN_MATCH_SIM
         return {"employee_id": emp_id, "name": name}
         
     return None
+async def log_spoof_attempt(employee_id: str = None, similarity_score: float = None, failure_reason: str = 'SPOOF_DETECTED'):
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            text('INSERT INTO verification_logs (id, employee_id, success, similarity_score, failure_reason, timestamp) VALUES (:id, :eid, false, :score, :reason, NOW())'),
+            {'id': str(__import__("uuid").uuid4()), 'eid': employee_id, 'score': similarity_score, 'reason': failure_reason}
+        )
+        await session.commit()
+    print(f'[DB] Spoof attempt logged for employee {employee_id}')

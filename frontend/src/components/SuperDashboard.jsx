@@ -30,7 +30,7 @@ function safeErrorMsg(err) {
 /* ─────────────────────────────────────────────
    SuperDashboard – main component
 ───────────────────────────────────────────── */
-function SuperDashboard({ setUser }) {
+function SuperDashboard({ user, setUser }) {
   const {
     employees,
     loading,
@@ -196,9 +196,17 @@ function SuperDashboard({ setUser }) {
             <h1 className={styles.title}>Super Dashboard</h1>
             <p className={styles.sub}>Full system administration</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutBtn}>
-            Logout
-          </button>
+          <div className={styles.headerRight}>
+            <div className={styles.userBadge}>
+              <div className={styles.userAvatar}>
+                {user?.username?.[0]?.toUpperCase() ?? "?"}
+              </div>
+              <span className={styles.userName}>{user?.username}</span>
+            </div>
+            <button onClick={handleLogout} className={styles.logoutBtn}>
+              Logout
+            </button>
+          </div>
         </div>
 
         <SpoofDashboard />
