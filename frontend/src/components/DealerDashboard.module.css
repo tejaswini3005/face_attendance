@@ -522,19 +522,17 @@
 
 .manualForm {
   display: flex;
-  gap: 1rem;
-  align-items: flex-end;
-  flex-wrap: wrap;
+  flex-direction: column;  
+  gap: 14px;
+  align-items: stretch;     
 }
-
 .manualInputGroup {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  flex: 1;
-  min-width: 180px;
+  width: 100%;              
+  min-width: unset;     
 }
-
 .label {
   font-size: 0.72rem;
   font-weight: 600;
