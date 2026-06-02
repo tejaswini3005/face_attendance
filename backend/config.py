@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     DEPTH_MODEL: str = str(BASE_DIR / "models" / "depth_anything_v2_vits.onnx")
 
     # Thresholds
-    MATCH_THRESHOLD: float = 0.80
+    MATCH_THRESHOLD: float = 0.62
     LIVENESS_THRESHOLD: float = 0.5
 
     # Debug

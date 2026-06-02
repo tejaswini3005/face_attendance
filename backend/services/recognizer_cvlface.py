@@ -44,19 +44,27 @@ class CVLFaceRecognizer:
     @staticmethod
     def _lighting_variants(img_bgr: np.ndarray):
         """
-        Generate lighting-robust variants for TTA.
-        buffalo_l is already lighting-robust but TTA further stabilises
-        embeddings across extreme lighting changes.
+        Generate appearance-robust variants for TTA.
+        Covers lighting changes, skin texture (dirty/oily face), and hairstyle
+        by cropping to the central facial region (eyes/nose/mouth) which is
+        stable across haircut and hygiene changes.
         """
         variants = [img_bgr]
         f = img_bgr.astype(np.float32)
         gray_mean = np.mean(cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY))
+        h, w = img_bgr.shape[:2]
 
-        # CLAHE — best single fix for uneven/patchy lighting
+        # CLAHE — fixes uneven/patchy lighting and skin texture differences
         lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
         l, a, b = cv2.split(lab)
         l_eq = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 4)).apply(l)
         variants.append(cv2.cvtColor(cv2.merge([l_eq, a, b]), cv2.COLOR_LAB2BGR))
+
+        # Central crop: removes forehead/hair from embedding — robust to hairstyle changes
+        cy, cx = int(h * 0.18), int(w * 0.10)
+        face_center = img_bgr[cy: h - int(h * 0.05), cx: w - cx]
+        if face_center.size > 0:
+            variants.append(cv2.resize(face_center, (w, h)))
 
         if gray_mean < 150:
             variants.append(np.clip(f * 1.6, 0, 255).astype(np.uint8))
