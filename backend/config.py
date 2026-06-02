@@ -1,12 +1,12 @@
 from pydantic_settings import BaseSettings
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent          # .../face-attendance-system/backend
-PROJECT_ROOT = BASE_DIR.parent                      # .../face-attendance-system
+BASE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BASE_DIR.parent
 
 
 class Settings(BaseSettings):
-    # PostgreSQL
+    # PostgreSQL — override via .env
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
     DB_USER: str = "attendance_user"
@@ -28,12 +28,12 @@ class Settings(BaseSettings):
     )
     DEPTH_MODEL: str = str(BASE_DIR / "models" / "depth_anything_v2_vits.onnx")
 
-    # Thresholds — lowered from 0.75/0.80 to tolerate hairstyle & appearance drift
+    # Thresholds
     MATCH_THRESHOLD: float = 0.62
     LIVENESS_THRESHOLD: float = 0.5
 
-    # Debug
-    DEBUG: bool = True
+    # Debug — set DEBUG=false in .env for production
+    DEBUG: bool = False
     DEBUG_IMAGE_DIR: str = "/tmp/face_debug"
 
     class Config:
