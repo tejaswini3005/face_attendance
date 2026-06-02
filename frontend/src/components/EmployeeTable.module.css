@@ -267,3 +267,32 @@
   border-radius: 1.5rem;
   color: #bc9a78;
 }
+
+/* chinmay : UI for mobile  */
+@media (max-width: 768px) {
+  .screen {
+    padding: 1rem 0.75rem;
+  }
+
+  .screenHeader {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .tableWrapper {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dataTable {
+    min-width: 700px;
+  }
+
+  .editInline {
+    flex-wrap: wrap;
+  }
+
+  .inlineInput {
+    width: 100%;
+  }
+}

@@ -289,7 +289,7 @@ export default function AttendanceDashboard({
       return;
     }
     try {
-      await api.post("attendance/logs", {
+      await api.post("attendance/logs/manual", {
         employee_id: manualEmpId,
         status: manualStatus,
       });

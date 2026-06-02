@@ -20,7 +20,7 @@
 .header {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center; /* was: baseline */
   flex-wrap: wrap;
   margin-bottom: 2rem;
   gap: 1rem;
@@ -546,3 +546,141 @@
   white-space: nowrap;
 }
 .retryBtn:hover { border-color: #e67e22; color: #e67e22; }
+
+.headerRight {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.userBadge {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: white;
+  border: 1px solid #f0e2d2;
+  border-radius: 2rem;
+  padding: 0.4rem 0.9rem 0.4rem 0.4rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+}
+
+.userAvatar {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #e67e22, #f39c12);
+  color: white;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.userName {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #5a3e28;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* chinmay : UI for mobile  */
+
+.permissionsColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 768px) {
+
+  /* Layout */
+  .dashboard {
+    padding: 1rem 0.75rem;
+  }
+
+  .container {
+    max-width: 100%;
+  }
+
+  .card {
+    padding: 1rem;
+  }
+
+  /* Header */
+  .header {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 1rem;
+  }
+
+  .title {
+    font-size: 1.5rem;
+  }
+
+  .headerRight {
+    width: 100%;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .userBadge {
+    margin: 0 auto;
+  }
+
+  .logoutBtn {
+    width: 220px;
+    margin: 0 auto;
+  }
+
+  /* System Users form */
+  .userFormRow {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+
+  .input,
+  .select {
+    width: 100%;
+    min-height: 50px;
+    font-size: 16px;
+    box-sizing: border-box;
+    flex: none;
+  }
+
+  .userFormRow > div {
+    width: 100%;
+  }
+
+  .userFormRow label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+
+  .primaryBtn {
+    width: 100%;
+    min-height: 52px;
+  }
+
+  /* Tables */
+  .tableResponsive {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .userTable {
+    min-width: 700px;
+  }
+}

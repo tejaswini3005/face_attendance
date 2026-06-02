@@ -9,6 +9,7 @@ import { useEmployees } from "../hooks/useEmployees";
 import api, { clearAuth, extractError } from "../api";
 import styles from "./SuperDashboard.module.css";
 import AttendanceDashboard from "./AttendanceDashboard";
+import SpoofDashboard from "./SpoofDashboard";
 import PermissionPanel from "./PermissionPanel";
 
 /* ─────────────────────────────────────────────
@@ -29,7 +30,7 @@ function safeErrorMsg(err) {
 /* ─────────────────────────────────────────────
    SuperDashboard – main component
 ───────────────────────────────────────────── */
-function SuperDashboard({ setUser }) {
+function SuperDashboard({ user, setUser }) {
   const {
     employees,
     loading,
@@ -195,12 +196,25 @@ function SuperDashboard({ setUser }) {
             <h1 className={styles.title}>Super Dashboard</h1>
             <p className={styles.sub}>Full system administration</p>
           </div>
-          <button onClick={handleLogout} className={styles.logoutBtn}>
-            Logout
-          </button>
+          <div className={styles.headerRight}>
+            <div className={styles.userBadge}>
+              <div className={styles.userAvatar}>
+                {user?.username?.[0]?.toUpperCase() ?? "?"}
+              </div>
+              <span className={styles.userName}>{user?.username}</span>
+            </div>
+            <button onClick={handleLogout} className={styles.logoutBtn}>
+              Logout
+            </button>
+          </div>
         </div>
 
-        <AttendanceDashboard canModify={true} showManualEntry={true} showExport={true} />
+        <SpoofDashboard />
+        <AttendanceDashboard
+          canModify={true}
+          showManualEntry={true}
+          showExport={true}
+        />
 
         {/* Search Card */}
         <div className={styles.card}>
@@ -297,9 +311,7 @@ function SuperDashboard({ setUser }) {
               onChange={(e) => setNewPassword(e.target.value)}
               className={styles.input}
             />
-            <div
-              style={{ display: "flex", flexDirection: "column", gap: "6px" }}
-            >
+            <div className={styles.permissionsColumn}>
               <label>
                 <input
                   type="checkbox"
@@ -368,7 +380,7 @@ function SuperDashboard({ setUser }) {
                   <th>ID</th>
                   <th>Username</th>
                   <th>Role</th>
-                 
+
                   <th>Created</th>
                   <th></th>
                 </tr>
@@ -379,7 +391,7 @@ function SuperDashboard({ setUser }) {
                     <td>{u.id}</td>
                     <td>{u.username}</td>
                     <td>{u.role === "super" ? "👑 Super" : "🔹 Dealer"}</td>
-                   
+
                     <td>{new Date(u.created_at).toLocaleString()}</td>
                     <td>
                       <button

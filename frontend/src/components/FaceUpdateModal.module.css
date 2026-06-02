@@ -33,3 +33,23 @@
   font-weight: 500;
   cursor: pointer;
 }
+
+/* chinmay : UI for mobile  */
+@media (max-width: 768px) {
+  .modal {
+    width: 95vw;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+
+  video,
+  canvas,
+  img {
+    width: 100%;
+    height: auto;
+  }
+
+  button {
+    width: 100%;
+  }
+}

@@ -2,7 +2,6 @@
 venv/
 ENV/
 env/
-.venv/
 
 # Environment variables
 .env
@@ -13,38 +12,29 @@ __pycache__/
 *.pyo
 *.pyd
 
-# Models
-backend/models/
+# Models — large binary files
 *.onnx
-*.pt
 *.pth
+*.pt
 *.ckpt
+*.zip
+*.zip.*
 *.caffemodel
 *.prototxt
-
-# Silent face resources (large binary files)
-Silent-Face-Anti-Spoofing/resources/
-Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing/
+backend/models/
+pretrained_model/
 
 # Vector DB
 qdrant_data/
-.qdrant-initialized
 storage/
 storage.sqlite
-
-# Node
-node_modules/
-frontend/node_modules/
+.qdrant-initialized
 
 # Debug outputs
 debug_*.jpg
 debug_frame_*.jpg
 *.png
 *.mp4
-
-# Archives
-*.zip
-*.zip.*
 *.tar.gz
 
 # IDE
@@ -55,6 +45,10 @@ debug_frame_*.jpg
 .DS_Store
 Thumbs.db
 
-# Qdrant binary
-qdrant-windows/
-qdrant
+# Node
+node_modules/
+frontend/node_modules/
+
+# Silent Face submodule artefacts
+Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing
+Silent-Face-Anti-Spoofing/resources

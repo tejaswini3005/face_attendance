@@ -76,8 +76,6 @@ def require_permission(permission_name: str):
     async def permission_checker(user: dict = Depends(get_current_user)):
         if user.get("role") == "super":
             return user
-        # permission_name is the DB column name e.g. "can_modify_attendance"
-        # check both column name and mapped name for flexibility
         perms = user.get("permissions", [])
         mapped = PERMISSION_MAP.get(permission_name, permission_name)
         if mapped not in perms and permission_name not in perms:

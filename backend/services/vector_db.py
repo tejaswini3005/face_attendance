@@ -1,11 +1,11 @@
 # services/vector_db.py
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PointStruct
+from qdrant_client.models import Distance, VectorParams, PointStruct, Filter, FieldCondition, MatchValue
 from ..config import settings
 import uuid
 import numpy as np
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 
 # ── Single shared connection (created once at startup) ────────────────────
 _global_client = QdrantClient(path="./qdrant_data")
@@ -50,39 +50,77 @@ class QdrantDB:
 
     # ── Write ─────────────────────────────────────────────────────────────
 
-    def upsert(self, employee_id: str, name: str, embedding: list):
+    def upsert(self, employee_id: str, name: str, embeddings: list):
         """
-        Store or update a face embedding.
-        Payload stores both employee_id AND name so search() can return them.
+        Store or update one or more face embeddings for an employee.
+        Allows multiple vectors per employee for robust matching in different angles/lightings.
+        Stores the primary/averaged vector at the standard deterministic ID for backward compatibility,
+        and individual templates at sequential sub-IDs.
         """
-        point_id = self._make_point_id(employee_id)
-        point = PointStruct(
-            id=point_id,
-            vector=self._normalize(embedding),
-            payload={
-                "employee_id": employee_id,
-                "name": name,           # ← store name here so search returns it
-            }
-        )
+        # First, delete existing points for this employee to keep index clean
+        self.delete(employee_id)
+
+        # Convert to list of embeddings if single embedding is passed
+        if len(embeddings) == 0:
+            return
+
+        # Check if it is a list of lists/ndarrays or just a single list of floats
+        if not isinstance(embeddings[0], (list, np.ndarray)):
+            embeddings_list = [embeddings]
+        else:
+            embeddings_list = embeddings
+
+        points = []
+        for idx, emb in enumerate(embeddings_list):
+            # idx == 0 is the primary vector (usually the average of all snaps)
+            # Store primary at the standard deterministic employee UUID
+            if idx == 0:
+                point_id = self._make_point_id(employee_id)
+            else:
+                point_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{employee_id}_{idx}"))
+                
+            point = PointStruct(
+                id=point_id,
+                vector=self._normalize(emb),
+                payload={
+                    "employee_id": employee_id,
+                    "name": name,
+                }
+            )
+            points.append(point)
+
         try:
             self.client.upsert(
                 collection_name=self.collection,
-                points=[point]
+                points=points
             )
-            print(f"[QDRANT] Upserted vector for {employee_id} ({name})")
+            print(f"[QDRANT] Upserted {len(points)} vector(s) for {employee_id} ({name})")
         except Exception as e:
             print(f"[QDRANT][ERROR] upsert failed for {employee_id}: {e}")
             raise
 
     def delete(self, employee_id: str):
-        """Remove a stored embedding by employee_id."""
+        """Remove all stored embeddings by employee_id."""
         point_id = self._make_point_id(employee_id)
         try:
+            # Delete by payload filter to wipe all multi-template points
+            self.client.delete(
+                collection_name=self.collection,
+                points_selector=Filter(
+                    must=[
+                        FieldCondition(
+                            key="employee_id",
+                            match=MatchValue(value=employee_id)
+                        )
+                    ]
+                )
+            )
+            # Fallback direct delete for old single-point records just in case
             self.client.delete(
                 collection_name=self.collection,
                 points_selector=[point_id]
             )
-            print(f"[QDRANT] Deleted vector for {employee_id}")
+            print(f"[QDRANT] Deleted all vectors for {employee_id}")
         except Exception as e:
             print(f"[QDRANT][ERROR] delete failed for {employee_id}: {e}")
 
@@ -119,7 +157,33 @@ class QdrantDB:
             print(f"[QDRANT][ERROR] get_vector_by_employee_id failed for {employee_id}: {e}")
             return None
 
-    async def search(self, embedding: list, threshold: float = 0.80) -> Optional[Dict]:
+    def get_all_vectors_by_employee_id(self, employee_id: str) -> List[list]:
+        """Retrieve all stored vector templates for an employee."""
+        try:
+            results = self.client.scroll(
+                collection_name=self.collection,
+                scroll_filter=Filter(
+                    must=[
+                        FieldCondition(
+                            key="employee_id",
+                            match=MatchValue(value=employee_id)
+                        )
+                    ]
+                ),
+                limit=10,
+                with_vectors=True
+            )
+            points = results[0]
+            if points:
+                print(f"[QDRANT] Retrieved {len(points)} vector templates for {employee_id}")
+                return [p.vector for p in points if p.vector is not None]
+            print(f"[QDRANT] No vector templates found for {employee_id}")
+            return []
+        except Exception as e:
+            print(f"[QDRANT][ERROR] get_all_vectors_by_employee_id failed for {employee_id}: {e}")
+            return []
+
+    async def search(self, embedding: list, threshold: Optional[float] = None) -> Optional[Dict]:
         """
         Mode 2 — Auto Search.
         Searches all stored embeddings and returns the best match
@@ -133,18 +197,30 @@ class QdrantDB:
             }
             or None if no match above threshold.
         """
+        if threshold is None:
+            threshold = settings.MATCH_THRESHOLD
+
         normalized = self._normalize(embedding)
 
         try:
-            results = self.client.query_points(
+            # Try standard search first
+            results = self.client.search(
                 collection_name=self.collection,
-                query=normalized,
+                query_vector=normalized,
                 limit=1,
                 with_payload=True
-            ).points
+            )
         except Exception as e:
-            print(f"[QDRANT][ERROR] query_points failed: {e}")
-            return None
+            print(f"[QDRANT] search() failed ({e}), trying query_points()...")
+            try:
+                results = self.client.query_points(
+                    collection_name=self.collection,
+                    query=normalized,
+                    limit=1
+                ).points
+            except Exception as e2:
+                print(f"[QDRANT][ERROR] Both search methods failed: {e2}")
+                return None
 
         if not results:
             print("[QDRANT] search: no results returned")

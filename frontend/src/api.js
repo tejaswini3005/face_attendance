@@ -15,6 +15,8 @@ export const setAuth = (username, password) => {
 export const clearAuth = () => {
   api.defaults.headers.common["Authorization"] = "Basic loggedout";
   sessionStorage.removeItem("auth_token");
+  sessionStorage.removeItem("user");
+
 };
 
 // Restore auth on page load

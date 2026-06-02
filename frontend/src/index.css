@@ -29,3 +29,25 @@ body {
 .fade-in {
   animation: fadeIn 0.25s ease-out;
 }
+
+/* //global changes for mobile UI in CSS */
+* {
+  box-sizing: border-box;
+}
+
+img,
+video,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea,
+button {
+  max-width: 100%;
+}
+
+body {
+  overflow-x: hidden;
+}

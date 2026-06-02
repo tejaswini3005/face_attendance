@@ -1,59 +1,65 @@
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Depends
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-import base64
+from typing import Optional
 import numpy as np
 import cv2
 import uuid
 import time
+import csv
 import io
-from typing import Optional, List
+from datetime import datetime, timezone
 
-from ..auth import require_permission, get_current_user
 from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks
+from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks_with_origin
 from ..services.attendance import (
     verify_employee_face,
     identify_employee_face,
     log_attendance,
+    log_spoof_attempt,
     fetch_logs,
     fetch_logs_for_employee,
-    create_manual_log,
+    validate_employee_location,
+    create_location_override,
+    revoke_location_override,
+    get_active_overrides,
     update_log_status,
     delete_log,
+    create_manual_log,
+    log_verification_success,
 )
-
-try:
-    import pandas as pd
-    _pandas_available = True
-except ImportError:
-    _pandas_available = False
+from ..services.vector_db import vector_db
+from ..auth import get_current_user
 
 router = APIRouter()
 
 
-# ---------------------------------------------------------------------------
-# Models
-# ---------------------------------------------------------------------------
+# ─────────────────────────────────────────────────────────────
+# 📦 REQUEST SCHEMAS
+# ─────────────────────────────────────────────────────────────
 
-class VerifyRequest(BaseModel):
-    employee_id: Optional[str] = None
-    image: Optional[str] = None
-    images: Optional[List[str]] = None
+class LocationOverrideRequest(BaseModel):
+    employee_id: str
+    override_latitude: float
+    override_longitude: float
+    reason: str
+    valid_until: Optional[datetime] = None
+
 
 class ManualLogRequest(BaseModel):
     employee_id: str
     status: str
 
+
 class UpdateLogRequest(BaseModel):
     status: str
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+# ─────────────────────────────────────────────────────────────
+# 🛠️ INTERNAL HELPERS
+# ─────────────────────────────────────────────────────────────
 
 def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
     if yolo_kpts is not None:
@@ -97,27 +103,21 @@ def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
 def _check_image_quality(img, debug_id=""):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     brightness = np.mean(gray)
-    if brightness < 15:
+    if brightness < 10:
         print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
         return False, "Image too dark. Please ensure adequate lighting."
-    if brightness > 230:
+    if brightness > 220:
         print(f"[QUALITY:{debug_id}] Too bright (brightness={brightness:.0f})")
         return False, "Image too bright. Please adjust lighting."
     sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if sharpness < 3:
+    if sharpness < 10:
         print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
     print(f"[QUALITY:{debug_id}] OK (brightness={brightness:.0f}, sharpness={sharpness:.1f})")
     return True, None
 
 
-def _decode_base64_image(b64_data: str) -> np.ndarray:
-    b64 = b64_data.split(',')[1] if ',' in b64_data else b64_data
-    nparr = np.frombuffer(base64.b64decode(b64), np.uint8)
-    return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-
-
-def _decode_upload(contents: bytes, debug_id="") -> np.ndarray:
+def _decode_upload(contents: bytes, debug_id=""):
     nparr = np.frombuffer(contents, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if img is None:
@@ -126,6 +126,11 @@ def _decode_upload(contents: bytes, debug_id="") -> np.ndarray:
 
 
 def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple:
+    """
+    Full pipeline: detect → liveness → align → embed.
+    Returns (embedding, sharpness, success, error_msg).
+    Sharpness is used for weighted TTA averaging across multiple frames.
+    """
     try:
         detection = detector.detect(img, debug_id=debug_id)
         if not detection:
@@ -155,111 +160,30 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
         return None, 0.0, False, str(e)
 
 
-def _weighted_embedding(embeddings_with_sharpness):
-    emb_array = np.array([e for e, _ in embeddings_with_sharpness], dtype=np.float32)
-    weights = np.clip([s for _, s in embeddings_with_sharpness], 1.0, None)
-    weights = weights / weights.sum()
-    final = np.average(emb_array, axis=0, weights=weights)
-    return final / (np.linalg.norm(final) + 1e-8)
+def _parse_optional_float(value: Optional[str]) -> Optional[float]:
+    try:
+        return float(value) if value not in (None, "", "null", "undefined") else None
+    except (ValueError, TypeError):
+        return None
 
 
-# ---------------------------------------------------------------------------
-# POST /verify
-# ---------------------------------------------------------------------------
+# ─────────────────────────────────────────────────────────────
+# ✅ MODE 1: LMS ID + FACE VERIFY
+# ─────────────────────────────────────────────────────────────
 
 @router.post("/verify")
-async def verify(request: VerifyRequest, req: Request = None):
-    t0 = time.perf_counter()
-    debug_id = str(uuid.uuid4())[:8] if settings.DEBUG else "dbg"
-    print(f"\n[VERIFY:{debug_id}] ── START ──────────────────────────────")
-
-    images_to_process = []
-    if request.images and len(request.images) > 0:
-        if len(request.images) < 2:
-            raise HTTPException(400, detail={"code": "INSUFFICIENT_IMAGES", "message": "Please provide at least 2 images."})
-        images_to_process = request.images[:5]
-    elif request.image:
-        images_to_process = [request.image]
-    else:
-        raise HTTPException(400, detail={"code": "NO_IMAGE", "message": "Please provide 'image' or 'images'."})
-
-    embeddings = []
-    for idx, b64_img in enumerate(images_to_process):
-        sub_id = f"{debug_id}_img{idx + 1}"
-        try:
-            img = _decode_base64_image(b64_img)
-            if img is None: continue
-            h, w = img.shape[:2]
-            if h < 100 or w < 100: continue
-            quality_ok, quality_msg = _check_image_quality(img, sub_id)
-            if not quality_ok: continue
-            embedding, sharpness, success, error_msg = _extract_embedding_single(img, sub_id)
-            if success and embedding is not None:
-                embeddings.append((embedding, sharpness))
-                print(f"[{sub_id}] ✅ Embedding extracted (sharpness={sharpness:.1f})")
-            else:
-                print(f"[{sub_id}] ❌ {error_msg}")
-        except Exception as e:
-            print(f"[{sub_id}] Exception: {e}")
-
-    if not embeddings:
-        raise HTTPException(400, detail={"code": "NO_VALID_FACES", "message": "No valid faces found. Please try again."})
-
-    final_embedding = _weighted_embedding(embeddings)
-    match_threshold = settings.MATCH_THRESHOLD
-
-    if request.employee_id:
-        employee = await verify_employee_face(request.employee_id, final_embedding, threshold=match_threshold)
-    else:
-        employee = await identify_employee_face(final_embedding, threshold=match_threshold)
-
-    # Mirror fallback
-    if not employee or not employee.get("verified"):
-        print(f"[VERIFY:{debug_id}] Trying mirror fallback...")
-        flipped = []
-        for b64_img in images_to_process:
-            try:
-                img_data = _decode_base64_image(b64_img)
-                if img_data is not None:
-                    emb, sharpness, success, _ = _extract_embedding_single(cv2.flip(img_data, 1), debug_id)
-                    if success and emb is not None:
-                        flipped.append((emb, sharpness))
-            except Exception:
-                pass
-        if flipped:
-            flipped_emb = _weighted_embedding(flipped)
-            if request.employee_id:
-                employee = await verify_employee_face(request.employee_id, flipped_emb, threshold=match_threshold)
-            else:
-                employee = await identify_employee_face(flipped_emb, threshold=match_threshold)
-
-    if not employee or not employee.get("verified"):
-        raise HTTPException(404, detail={"code": "FACE_NOT_RECOGNIZED", "message": "Face not recognized."})
-
-    await log_attendance(employee["employee_id"])
-    elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
-
-    return {
-        "status": "success",
-        "employee_id": employee["employee_id"],
-        "name": employee["name"],
-        "similarity": round(employee.get("similarity", 0.0), 4),
-        "distance": round(employee.get("distance", 0.0), 4),
-        "processing_ms": elapsed,
-        "images_processed": len(embeddings),
-    }
-
-
-# ---------------------------------------------------------------------------
-# POST /auto-search
-# ---------------------------------------------------------------------------
-
-@router.post("/auto-search")
-async def auto_search_attendance(file: UploadFile = File(...)):
+async def verify(
+    employee_id: str = Form(...),
+    file: UploadFile = File(...),
+    latitude: Optional[str] = Form(None),
+    longitude: Optional[str] = Form(None),
+):
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[AUTO-SEARCH:{debug_id}] ── START ──")
+    print(f"\n[VERIFY:{debug_id}] ── START (employee_id={employee_id}) ──")
+
+    emp_lat = _parse_optional_float(latitude)
+    emp_lon = _parse_optional_float(longitude)
 
     contents = await file.read()
     img = _decode_upload(contents, debug_id)
@@ -276,131 +200,414 @@ async def auto_search_attendance(file: UploadFile = File(...)):
 
     embedding, sharpness, success, error_msg = _extract_embedding_single(img, debug_id)
     if not success or embedding is None:
+        if "Liveness check failed" in (error_msg or ""):
+            await log_spoof_attempt(
+                employee_id=employee_id,
+                failure_reason="SPOOF_DETECTED",
+                latitude=emp_lat,
+                longitude=emp_lon
+            )
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
-    employee = await identify_employee_face(embedding, threshold=settings.MATCH_THRESHOLD)
+    match_threshold = settings.MATCH_THRESHOLD
+    print(f"[VERIFY:{debug_id}] Using threshold={match_threshold:.2f}")
 
-    # Mirror fallback
+    employee = await verify_employee_face(employee_id, embedding, threshold=match_threshold)
     if not employee or not employee.get("verified"):
-        try:
-            flipped_emb, _, success, _ = _extract_embedding_single(cv2.flip(img, 1), debug_id)
-            if success and flipped_emb is not None:
-                flipped_emb = flipped_emb / (np.linalg.norm(flipped_emb) + 1e-8)
-                employee = await identify_employee_face(flipped_emb, threshold=settings.MATCH_THRESHOLD)
-        except Exception as e:
-            print(f"[AUTO-SEARCH:{debug_id}] Mirror fallback failed: {e}")
+        raise HTTPException(404, detail={
+            "code": "FACE_NOT_RECOGNIZED",
+            "message": "Face does not match the provided LMS ID. Try in better lighting or ensure your face is clearly visible."
+        })
 
-    if not employee or not employee.get("verified"):
-        raise HTTPException(404, detail={"code": "NO_MATCH", "message": "No matching employee found."})
+    geo_result = {"allowed": True, "distance": None, "overridden": False, "reason": "No GPS provided"}
+    if emp_lat is not None and emp_lon is not None:
+        geo_result = await validate_employee_location(employee_id, emp_lat, emp_lon)
+        if not geo_result["allowed"]:
+            await log_spoof_attempt(
+                employee_id=employee_id,
+                failure_reason="OUT_OF_RANGE",
+                latitude=emp_lat,
+                longitude=emp_lon
+            )
+            raise HTTPException(403, detail={
+                "code": "OUT_OF_RANGE",
+                "message": geo_result["reason"],
+                "distance_meters": geo_result["distance"]
+            })
 
-    await log_attendance(employee["employee_id"])
+    await log_attendance(
+        employee_id=employee["employee_id"],
+        latitude=emp_lat,
+        longitude=emp_lon,
+        distance_from_dealer=geo_result.get("distance"),
+        location_overridden=geo_result.get("overridden", False)
+    )
+
+    await log_verification_success(
+        employee_id=employee["employee_id"],
+        similarity_score=employee.get("similarity"),
+        latitude=emp_lat,
+        longitude=emp_lon
+    )
+
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[AUTO-SEARCH:{debug_id}] ✅ {employee['employee_id']} sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
+    print(
+        f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
+        f"sim={employee.get('similarity', 0.0):.4f} dist={geo_result.get('distance')}m "
+        f"override={geo_result.get('overridden')} in {elapsed}ms"
+    )
 
     return {
-        "status": "success",
-        "employee_id": employee["employee_id"],
-        "employee_name": employee["name"],
-        "lms_id": employee["employee_id"],
-        "similarity": round(employee.get("similarity", 0.0), 4),
-        "message": "Attendance marked via auto face search",
-        "processing_ms": elapsed,
+        "status":              "success",
+        "employee_id":         employee["employee_id"],
+        "employee_name":       employee["name"],
+        "lms_id":              employee["employee_id"],
+        "similarity":          round(employee.get("similarity", 0.0), 4),
+        "message":             "Attendance marked successfully",
+        "processing_ms":       elapsed,
+        "distance_meters":     geo_result.get("distance"),
+        "location_overridden": geo_result.get("overridden", False),
     }
 
 
-# ---------------------------------------------------------------------------
-# Log routes
-# ---------------------------------------------------------------------------
+# ─────────────────────────────────────────────────────────────
+# 🔍 MODE 2: AUTO FACE SEARCH (No LMS ID)
+# ─────────────────────────────────────────────────────────────
+
+@router.post("/auto-search")
+async def auto_search_attendance(
+    file: UploadFile = File(...),
+    latitude: Optional[str] = Form(None),
+    longitude: Optional[str] = Form(None),
+):
+    t0 = time.perf_counter()
+    debug_id = str(uuid.uuid4())[:8]
+    print(f"\n[AUTO-SEARCH:{debug_id}] ── START ──")
+
+    emp_lat = _parse_optional_float(latitude)
+    emp_lon = _parse_optional_float(longitude)
+
+    contents = await file.read()
+    img = _decode_upload(contents, debug_id)
+    if img is None:
+        raise HTTPException(400, detail={"code": "DECODE_FAILED", "message": "Could not decode uploaded image."})
+
+    h, w = img.shape[:2]
+    if h < 100 or w < 100:
+        raise HTTPException(400, detail={"code": "IMAGE_TOO_SMALL", "message": f"Image too small ({w}x{h})."})
+
+    quality_ok, quality_msg = _check_image_quality(img, debug_id)
+    if not quality_ok:
+        raise HTTPException(400, detail={"code": "QUALITY_FAILED", "message": quality_msg})
+
+    embedding, sharpness, success, error_msg = _extract_embedding_single(img, debug_id)
+    if not success or embedding is None:
+        if "Liveness check failed" in (error_msg or ""):
+            await log_spoof_attempt(
+                failure_reason="SPOOF_DETECTED",
+                latitude=emp_lat,
+                longitude=emp_lon
+            )
+        raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
+
+    embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
+
+    result = await vector_db.search(embedding, threshold=settings.MATCH_THRESHOLD)
+    if result is None:
+        raise HTTPException(404, detail={"code": "NO_MATCH", "message": "No matching employee found."})
+
+    employee_id = result["employee_id"]
+
+    geo_result = {"allowed": True, "distance": None, "overridden": False, "reason": "No GPS provided"}
+    if emp_lat is not None and emp_lon is not None:
+        geo_result = await validate_employee_location(employee_id, emp_lat, emp_lon)
+        if not geo_result["allowed"]:
+            await log_spoof_attempt(
+                employee_id=employee_id,
+                failure_reason="OUT_OF_RANGE",
+                latitude=emp_lat,
+                longitude=emp_lon
+            )
+            raise HTTPException(403, detail={
+                "code": "OUT_OF_RANGE",
+                "message": geo_result["reason"],
+                "distance_meters": geo_result["distance"]
+            })
+
+    await log_attendance(
+        employee_id=employee_id,
+        latitude=emp_lat,
+        longitude=emp_lon,
+        distance_from_dealer=geo_result.get("distance"),
+        location_overridden=geo_result.get("overridden", False)
+    )
+
+    await log_verification_success(
+        employee_id=employee_id,
+        similarity_score=result["score"],
+        latitude=emp_lat,
+        longitude=emp_lon
+    )
+
+    elapsed = round((time.perf_counter() - t0) * 1000)
+    print(
+        f"[AUTO-SEARCH:{debug_id}] ✅ Matched {employee_id} ({result['name']}) "
+        f"sim={result['score']:.4f} dist={geo_result.get('distance')}m in {elapsed}ms"
+    )
+
+    return {
+        "status":              "success",
+        "employee_id":         employee_id,
+        "employee_name":       result["name"],
+        "lms_id":              employee_id,
+        "similarity":          round(result["score"], 4),
+        "message":             "Attendance marked via auto face search",
+        "processing_ms":       elapsed,
+        "distance_meters":     geo_result.get("distance"),
+        "location_overridden": geo_result.get("overridden", False),
+    }
+
+
+# ─────────────────────────────────────────────────────────────
+# 📋 ATTENDANCE LOG ROUTES
+# ─────────────────────────────────────────────────────────────
 
 @router.get("/logs")
-async def get_attendance_logs(current_user: dict = Depends(get_current_user)):
-    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
-    return await fetch_logs(dealer_id=dealer_id)
+async def get_attendance_logs():
+    return await fetch_logs()
 
 
 @router.get("/logs/{employee_id}")
-async def get_employee_logs(employee_id: str, current_user: dict = Depends(get_current_user)):
-    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
-    logs = await fetch_logs_for_employee(employee_id, dealer_id=dealer_id)
+async def get_employee_logs(employee_id: str):
+    logs = await fetch_logs_for_employee(employee_id)
     if logs is None:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"No logs found for employee {employee_id}"})
     return logs
 
 
-@router.post("/logs")
-async def manual_log(request: ManualLogRequest, _ = Depends(require_permission("can_modify_attendance"))):
+@router.post("/logs/manual")
+async def manual_log(body: ManualLogRequest):
     try:
-        return await create_manual_log(request.employee_id.strip(), request.status.strip())
+        log = await create_manual_log(body.employee_id, body.status)
+        return {"status": "success", "log": log}
     except ValueError as e:
-        raise HTTPException(400, detail={"code": "INVALID_EMPLOYEE", "message": str(e)})
-    except Exception as e:
-        raise HTTPException(500, detail={"code": "SERVER_ERROR", "message": str(e)})
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(e)})
 
 
-@router.put("/logs/{log_id}")
-async def update_log(log_id: str, request: UpdateLogRequest, _ = Depends(require_permission("can_modify_attendance"))):
-    success = await update_log_status(log_id, request.status.strip())
-    if not success:
+@router.patch("/logs/{log_id}")
+async def patch_log_status(log_id: str, body: UpdateLogRequest):
+    updated = await update_log_status(log_id, body.status)
+    if not updated:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log {log_id} not found."})
-    return {"status": "success", "message": "Log updated successfully."}
+    return {"status": "success", "log_id": log_id, "new_status": body.status}
 
 
 @router.delete("/logs/{log_id}")
-async def delete_log_route(log_id: str, _ = Depends(require_permission("can_modify_attendance"))):
-    success = await delete_log(log_id)
-    if not success:
+async def remove_log(log_id: str):
+    deleted = await delete_log(log_id)
+    if not deleted:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log {log_id} not found."})
-    return {"status": "success", "message": "Log deleted successfully."}
+    return {"status": "success", "deleted_log_id": log_id}
 
 
-# ---------------------------------------------------------------------------
-# Export
-# ---------------------------------------------------------------------------
+# ─────────────────────────────────────────────────────────────
+# 📤 EXPORT
+# ─────────────────────────────────────────────────────────────
+
+EXPORT_FIELDS = [
+    "id", "employee_id", "employee_name", "status",
+    "timestamp", "latitude", "longitude",
+    "distance_from_dealer", "location_overridden",
+]
+
 
 @router.get("/export")
-async def export_attendance(format: str = "csv", current_user: dict = Depends(get_current_user)):
-    if not _pandas_available:
-        raise HTTPException(500, detail="pandas not installed — run: pip install pandas openpyxl reportlab")
-
-    dealer_id = None if current_user.get("role") == "super" else current_user.get("id")
-    logs = await fetch_logs(dealer_id=dealer_id)
+async def export_attendance(
+    format: str = Query(..., description="Export format: csv | excel | pdf"),
+):
+    logs = await fetch_logs()
+    if isinstance(logs, dict):
+        logs = logs.get("logs", [])
     if not logs:
-        raise HTTPException(404, detail="No attendance logs found")
+        raise HTTPException(404, detail={"code": "NO_DATA", "message": "No attendance logs found to export."})
 
-    df = pd.DataFrame(logs)
-    format = format.lower()
-    buffer = io.BytesIO()
-    filename = f"attendance_{int(time.time())}"
+    fmt = format.lower().strip()
 
-    if format == "csv":
-        buffer.write(df.to_csv(index=False).encode())
-        media_type = "text/csv"
-        filename += ".csv"
-    elif format in ("excel", "xlsx"):
-        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-            df.to_excel(writer, index=False, sheet_name="Attendance")
-        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        filename += ".xlsx"
-    elif format == "pdf":
-        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-        from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.lib import colors
-        from reportlab.lib.pagesizes import letter
-        data = [list(df.columns)] + df.astype(str).values.tolist()
-        doc = SimpleDocTemplate(buffer, pagesize=letter)
+    if fmt == "csv":
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=EXPORT_FIELDS, extrasaction="ignore", lineterminator="\n")
+        writer.writeheader()
+        for log in logs:
+            writer.writerow({k: log.get(k, "") for k in EXPORT_FIELDS})
+        output.seek(0)
+        filename = f"attendance_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        return StreamingResponse(
+            iter([output.getvalue()]),
+            media_type="text/csv",
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
+
+    elif fmt == "excel":
+        try:
+            import openpyxl
+            from openpyxl.styles import Font, PatternFill, Alignment
+        except ImportError:
+            raise HTTPException(500, detail={"code": "MISSING_DEPENDENCY", "message": "pip install openpyxl"})
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Attendance Logs"
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill("solid", fgColor="1F4E79")
+        for col_idx, field in enumerate(EXPORT_FIELDS, start=1):
+            cell = ws.cell(row=1, column=col_idx, value=field.replace("_", " ").title())
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center")
+        for row_idx, log in enumerate(logs, start=2):
+            for col_idx, field in enumerate(EXPORT_FIELDS, start=1):
+                ws.cell(row=row_idx, column=col_idx, value=log.get(field, ""))
+        for col in ws.columns:
+            max_len = max((len(str(cell.value or "")) for cell in col), default=10)
+            ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        buffer.seek(0)
+        filename = f"attendance_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        return StreamingResponse(
+            buffer,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
+
+    elif fmt == "pdf":
+        try:
+            from reportlab.lib.pagesizes import landscape, A4
+            from reportlab.lib import colors
+            from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+            from reportlab.lib.styles import getSampleStyleSheet
+            from reportlab.lib.units import cm
+        except ImportError:
+            raise HTTPException(500, detail={"code": "MISSING_DEPENDENCY", "message": "pip install reportlab"})
+
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=1*cm, rightMargin=1*cm)
         styles = getSampleStyleSheet()
+        visible_fields = ["employee_id", "employee_name", "status", "timestamp", "distance_from_dealer"]
+        headers = [f.replace("_", " ").title() for f in visible_fields]
+        data = [headers] + [[str(log.get(f, "")) for f in visible_fields] for log in logs]
         table = Table(data, repeatRows=1)
         table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("BACKGROUND",     (0, 0), (-1, 0),  colors.HexColor("#1F4E79")),
+            ("TEXTCOLOR",      (0, 0), (-1, 0),  colors.white),
+            ("FONTNAME",       (0, 0), (-1, 0),  "Helvetica-Bold"),
+            ("FONTSIZE",       (0, 0), (-1, 0),  9),
+            ("ALIGN",          (0, 0), (-1, -1), "CENTER"),
+            ("FONTSIZE",       (0, 1), (-1, -1), 8),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#EBF2FA")]),
+            ("GRID",           (0, 0), (-1, -1), 0.4, colors.HexColor("#CCCCCC")),
         ]))
-        doc.build([Paragraph("<b>Attendance Records</b>", styles["Title"]), Spacer(1, 12), table])
-        media_type = "application/pdf"
-        filename += ".pdf"
-    else:
-        raise HTTPException(400, detail="Invalid format. Choose csv, excel, or pdf.")
+        doc.build([
+            Paragraph("Attendance Logs", styles["Title"]),
+            Paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", styles["Normal"]),
+            Spacer(1, 0.4*cm),
+            table
+        ])
+        buffer.seek(0)
+        filename = f"attendance_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+        return StreamingResponse(buffer, media_type="application/pdf",
+                                 headers={"Content-Disposition": f"attachment; filename={filename}"})
 
-    buffer.seek(0)
-    return StreamingResponse(buffer, media_type=media_type, headers={"Content-Disposition": f"attachment; filename={filename}"})
+    else:
+        raise HTTPException(400, detail={"code": "INVALID_FORMAT", "message": f"Use: csv, excel, or pdf."})
+
+
+# ─────────────────────────────────────────────────────────────
+# 📍 LOCATION OVERRIDE ROUTES
+# ─────────────────────────────────────────────────────────────
+
+@router.post("/location-override")
+async def create_override(body: LocationOverrideRequest, current_user=Depends(get_current_user)):
+    if current_user["role"] not in ("admin", "dealer", "superadmin", "super"):
+        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "Only admins or dealers can grant location overrides."})
+    override = await create_location_override(
+        employee_id=body.employee_id,
+        dealer_id=current_user["id"],
+        override_lat=body.override_latitude,
+        override_lon=body.override_longitude,
+        reason=body.reason,
+        approved_by=current_user["username"],
+        valid_until=body.valid_until
+    )
+    return {"status": "success", "override": override}
+
+
+@router.delete("/location-override/{override_id}")
+async def revoke_override(override_id: str, current_user=Depends(get_current_user)):
+    if current_user["role"] not in ("admin", "dealer", "superadmin", "super"):
+        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "Only admins or dealers can revoke location overrides."})
+    revoked = await revoke_location_override(override_id)
+    if not revoked:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Override {override_id} not found."})
+    return {"status": "success", "revoked_override_id": override_id}
+
+
+@router.get("/location-overrides")
+async def list_overrides(current_user=Depends(get_current_user)):
+    if current_user["role"] not in ("admin", "dealer", "superadmin", "super"):
+        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "Access denied."})
+    overrides = await get_active_overrides(current_user["id"])
+    return {"status": "success", "overrides": overrides}
+
+
+# ─────────────────────────────────────────────────────────────
+# 📊 SPOOF STATS
+# ─────────────────────────────────────────────────────────────
+
+@router.get("/spoof-stats")
+async def get_spoof_stats():
+    from ..database import AsyncSessionLocal
+    from sqlalchemy import text
+
+    async with AsyncSessionLocal() as session:
+        weekly = await session.execute(text("""
+            SELECT DATE(timestamp) as day, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'SPOOF_DETECTED'
+              AND timestamp >= NOW() - INTERVAL '7 days'
+            GROUP BY DATE(timestamp)
+            ORDER BY day
+        """))
+        monthly = await session.execute(text("""
+            SELECT TO_CHAR(timestamp, 'YYYY-MM') as month, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'SPOOF_DETECTED'
+              AND timestamp >= NOW() - INTERVAL '6 months'
+            GROUP BY TO_CHAR(timestamp, 'YYYY-MM')
+            ORDER BY month
+        """))
+        out_of_range = await session.execute(text("""
+            SELECT DATE(timestamp) as day, COUNT(*) as attempts
+            FROM verification_logs
+            WHERE failure_reason = 'OUT_OF_RANGE'
+              AND timestamp >= NOW() - INTERVAL '7 days'
+            GROUP BY DATE(timestamp)
+            ORDER BY day
+        """))
+        total_spoof       = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'SPOOF_DETECTED'"))).scalar()
+        total_out_of_range = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'OUT_OF_RANGE'"))).scalar()
+        total_success     = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE success = true"))).scalar()
+
+        total_all = total_spoof + total_out_of_range + total_success
+
+        return {
+            "weekly":               [{"day": str(r[0]), "attempts": r[1]} for r in weekly.fetchall()],
+            "monthly":              [{"month": r[0], "attempts": r[1]} for r in monthly.fetchall()],
+            "out_of_range_weekly":  [{"day": str(r[0]), "attempts": r[1]} for r in out_of_range.fetchall()],
+            "total_spoof_attempts": total_spoof,
+            "total_out_of_range":   total_out_of_range,
+            "total_successful":     total_success,
+            "spoof_rate":           round(total_spoof / total_all * 100, 1) if total_all > 0 else 0,
+            "out_of_range_rate":    round(total_out_of_range / total_all * 100, 1) if total_all > 0 else 0,
+        }
