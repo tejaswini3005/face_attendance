@@ -16,7 +16,7 @@ const FacePrefilter = ({ onCaptureReady }) => {
   const [isBrightening, setIsBrightening] = useState(false);
   const [captureEnabled, setCaptureEnabled] = useState(false);
   const [captureCount, setCaptureCount] = useState(0);
-  const [capturedImages, setCapturedImages] = useState([]);
+  const [, setCapturedImages] = useState([]);
   const [captureIndicator, setCaptureIndicator] = useState(false);
   const [isCapturingSequence, setIsCapturingSequence] = useState(false);
 
