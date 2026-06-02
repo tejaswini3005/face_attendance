@@ -6,9 +6,10 @@ import cv2, os
 
 _liveness = SilentFaceLiveness()
 
-SF_HARD_REJECT_CONF = 0.50
-SF_HARD_ACCEPT_CONF = 0.90
-FINAL_SCORE_THRESHOLD = 0.38  # kept lower — our tuning for real-world webcam tolerance
+# SilentFace is miscalibrated on many webcams — it outputs near-100% spoof
+# confidence on real faces depending on lighting/angle. We treat it as one
+# soft vote rather than a hard gatekeeper. Screen + depth carry the real load.
+FINAL_SCORE_THRESHOLD = 0.45
 
 
 def verify_real_face(full_image_bgr, bbox_x1y1x2y2, face_crop_bgr=None, debug_id=None):
@@ -17,15 +18,6 @@ def verify_real_face(full_image_bgr, bbox_x1y1x2y2, face_crop_bgr=None, debug_id
     is_live, conf = _liveness.check_liveness(full_image_bgr, bbox_x1y1x2y2)
     results["silentface_conf"]  = round(conf, 4)
     results["silentface_label"] = "live" if is_live else "spoof"
-
-    # ── Tier 1: hard reject ───────────────────────────────────────────────
-    if not is_live and conf >= SF_HARD_REJECT_CONF:
-        results["depth"]  = "skipped"
-        results["screen"] = "skipped"
-        results["final"]  = 0.0
-        results["reason"] = f"SilentFace hard-reject (spoof conf={conf:.3f})"
-        print(f"[PIPELINE] ❌ HARD REJECT — spoof conf={conf:.3f}")
-        return False, results
 
     # Safety crop fallback
     if face_crop_bgr is None:
@@ -38,47 +30,22 @@ def verify_real_face(full_image_bgr, bbox_x1y1x2y2, face_crop_bgr=None, debug_id
     results["depth"]  = round(depth_score,  4)
     results["screen"] = round(screen_score, 4)
 
-    # ── Tier 2: SilentFace says spoof but conf < threshold (uncertain) ────
-    if not is_live:
-        if depth_score >= 0.80 and screen_score >= 0.75:
-            print(f"[PIPELINE] ⚠️ SilentFace uncertain spoof (conf={conf:.3f}), "
-                  f"secondary checks override (depth={depth_score:.2f}, screen={screen_score:.2f})")
-            override_mode = True
-        else:
-            results["final"]  = 0.0
-            results["reason"] = (
-                f"SilentFace says spoof (conf={conf:.3f}), "
-                f"secondary checks insufficient to override "
-                f"(depth={depth_score:.2f}, screen={screen_score:.2f})"
-            )
-            print(f"[PIPELINE] ❌ REJECT — {results['reason']}")
-            return False, results
-    else:
-        override_mode = False
-
-    # ── Tier 3: weighted fusion ───────────────────────────────────────────
-    if is_live and conf >= SF_HARD_ACCEPT_CONF:
-        sf_w, d_w, sc_w = 0.80, 0.12, 0.08
-    elif override_mode:
-        sf_w, d_w, sc_w = 0.40, 0.35, 0.25
-    else:
-        sf_w, d_w, sc_w = 0.60, 0.25, 0.15
-
-    sf_score = conf if is_live else conf * 0.35
+    # SilentFace as a soft signal: live→conf, spoof→(1-conf) so both map to [0,1]
+    # Cap its influence at 0.25 weight — secondary checks dominate
+    sf_score = conf if is_live else (1.0 - conf)
     results["silentface"] = round(sf_score, 4)
 
-    final_score = sf_score * sf_w + depth_score * d_w + screen_score * sc_w
+    # Weighted fusion: screen + depth are the reliable signals for webcam input
+    final_score = sf_score * 0.20 + depth_score * 0.35 + screen_score * 0.45
     results["final"] = round(final_score, 4)
-
-    threshold = 0.65 if override_mode else FINAL_SCORE_THRESHOLD
 
     print(f"[PIPELINE] screen={screen_score:.3f} depth={depth_score:.3f} sf={sf_score:.3f} "
           f"(raw_conf={conf:.3f}, live={is_live}) "
-          f"→ final={final_score:.3f} threshold={threshold}")
+          f"→ final={final_score:.3f} threshold={FINAL_SCORE_THRESHOLD}")
 
-    if final_score >= threshold:
+    if final_score >= FINAL_SCORE_THRESHOLD:
         return True, results
 
-    results["reason"] = f"Failed weighted fusion: screen={screen_score:.3f} depth={depth_score:.3f} sf={sf_score:.3f} final={final_score:.3f}"
+    results["reason"] = f"Failed: screen={screen_score:.3f} depth={depth_score:.3f} sf={sf_score:.3f} final={final_score:.3f}"
     print(f"[PIPELINE] ❌ REJECT — {results['reason']}")
     return False, results

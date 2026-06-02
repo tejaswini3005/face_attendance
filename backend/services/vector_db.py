@@ -184,43 +184,21 @@ class QdrantDB:
             return []
 
     async def search(self, embedding: list, threshold: Optional[float] = None) -> Optional[Dict]:
-        """
-        Mode 2 — Auto Search.
-        Searches all stored embeddings and returns the best match
-        only if its similarity score is >= threshold.
-
-        Returns:
-            {
-                "employee_id": str,
-                "name": str,
-                "score": float   ← cosine similarity (0.0 – 1.0)
-            }
-            or None if no match above threshold.
-        """
         if threshold is None:
             threshold = settings.MATCH_THRESHOLD
 
         normalized = self._normalize(embedding)
 
         try:
-            # Try standard search first
-            results = self.client.search(
+            results = self.client.query_points(
                 collection_name=self.collection,
-                query_vector=normalized,
+                query=normalized,
                 limit=1,
                 with_payload=True
-            )
+            ).points
         except Exception as e:
-            print(f"[QDRANT] search() failed ({e}), trying query_points()...")
-            try:
-                results = self.client.query_points(
-                    collection_name=self.collection,
-                    query=normalized,
-                    limit=1
-                ).points
-            except Exception as e2:
-                print(f"[QDRANT][ERROR] Both search methods failed: {e2}")
-                return None
+            print(f"[QDRANT][ERROR] query_points failed: {e}")
+            return None
 
         if not results:
             print("[QDRANT] search: no results returned")
