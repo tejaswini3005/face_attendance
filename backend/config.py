@@ -9,8 +9,8 @@ class Settings(BaseSettings):
     # PostgreSQL
     DB_HOST: str = "localhost"
     DB_PORT: int = 5432
-    DB_USER: str = "chinmayghodake"
-    DB_PASSWORD: str = "Mahi7781"
+    DB_USER: str = "attendance_user"
+    DB_PASSWORD: str = "strongpassword"
     DB_NAME: str = "attendance"
 
     # Qdrant
@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     # Thresholds
     # Use a stricter cosine similarity threshold for stable face matching.
     # Raise this value to reduce false accepts for visually similar faces.
-    MATCH_THRESHOLD: float = 0.63
+    MATCH_THRESHOLD: float = 0.8
     LIVENESS_THRESHOLD: float = 0.5
 
     # Debug

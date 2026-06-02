@@ -28,6 +28,7 @@ from ..services.attendance import (
     update_log_status,
     delete_log,
     create_manual_log,
+    log_verification_success,
 )
 from ..services.vector_db import vector_db
 from ..auth import get_current_user
@@ -259,6 +260,13 @@ async def verify(
         location_overridden=geo_result.get("overridden", False)
     )
 
+    await log_verification_success(
+        employee_id=employee["employee_id"],
+        similarity_score=employee.get("similarity"),
+        latitude=emp_lat,
+        longitude=emp_lon
+    )
+
     elapsed = round((time.perf_counter() - t0) * 1000)
     print(
         f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
@@ -358,6 +366,13 @@ async def auto_search_attendance(
         longitude=emp_lon,
         distance_from_dealer=geo_result.get("distance"),
         location_overridden=geo_result.get("overridden", False)
+    )
+
+    await log_verification_success(
+        employee_id=employee_id,
+        similarity_score=result["score"],
+        latitude=emp_lat,
+        longitude=emp_lon
     )
 
     elapsed = round((time.perf_counter() - t0) * 1000)

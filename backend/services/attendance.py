@@ -697,3 +697,29 @@ async def log_spoof_attempt(
         )
         await session.commit()
     print(f"[DB] Spoof attempt logged for employee {employee_id} | reason={failure_reason}")
+
+async def log_verification_success(
+    employee_id: str,
+    similarity_score: float = None,
+    latitude: float = None,
+    longitude: float = None
+):
+    """Logs every successful face verification for audit and spoof-rate tracking."""
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            text("""
+                INSERT INTO verification_logs
+                    (id, employee_id, success, similarity_score, failure_reason, latitude, longitude, timestamp)
+                VALUES
+                    (:id, :eid, true, :score, NULL, :lat, :lon, NOW())
+            """),
+            {
+                "id": str(uuid.uuid4()),
+                "eid": employee_id,
+                "score": similarity_score,
+                "lat": latitude,
+                "lon": longitude
+            }
+        )
+        await session.commit()
+    print(f"[DB] Successful verification logged for {employee_id} | score={similarity_score}")
