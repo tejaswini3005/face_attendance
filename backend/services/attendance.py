@@ -561,12 +561,21 @@ async def list_employees():
 
 async def delete_employee(employee_id: str):
     async with AsyncSessionLocal() as session:
+        # Delete child rows first to satisfy FK constraints
         await session.execute(
-            text("DELETE FROM employees WHERE employee_id = :eid"),
+            text("DELETE FROM verification_logs WHERE employee_id = :eid"),
+            {"eid": employee_id}
+        )
+        await session.execute(
+            text("DELETE FROM location_overrides WHERE employee_id = :eid"),
             {"eid": employee_id}
         )
         await session.execute(
             text("DELETE FROM attendance_logs WHERE employee_id = :eid"),
+            {"eid": employee_id}
+        )
+        await session.execute(
+            text("DELETE FROM employees WHERE employee_id = :eid"),
             {"eid": employee_id}
         )
         await session.commit()
