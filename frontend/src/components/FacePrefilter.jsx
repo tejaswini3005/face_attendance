@@ -3,7 +3,7 @@ import React, { useRef, useState, useEffect, useCallback } from "react";
 import styles from "./FacePrefilter.module.css";
 import BrightnessFlash from "./BrightnessFlash";
 
-const FacePrefilter = ({ onCaptureReady }) => {
+const FacePrefilter = ({ onCaptureReady, onCancel }) => {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const mountedRef = useRef(true);
@@ -399,6 +399,11 @@ const FacePrefilter = ({ onCaptureReady }) => {
             disabled={isCapturingSequence}
           >
             {isCapturingSequence ? "Capturing..." : "Capture"}
+          </button>
+        )}
+        {onCancel && (
+          <button onClick={onCancel} className={styles.cancelBtn}>
+            Cancel
           </button>
         )}
       </div>

@@ -8,7 +8,13 @@ import numpy as np
 from typing import Optional, Dict, List
 
 # ── Single shared connection (created once at startup) ────────────────────
-_global_client = QdrantClient(path="./qdrant_data")
+if getattr(settings, "QDRANT_URL", None):
+    _global_client = QdrantClient(
+        url=settings.QDRANT_URL,
+        api_key=getattr(settings, "QDRANT_API_KEY", None)
+    )
+else:
+    _global_client = QdrantClient(path="./qdrant_data")
 
 
 class QdrantDB:

@@ -73,11 +73,10 @@ export function RegisterEmployeeForm({ onRegister, onCancel, initialName = '' })
       </div>
       <div className={styles.cameraArea}>
         {/* FacePrefilter now handles exactly 2 snaps before calling handleCapture */}
-        <FacePrefilter onCaptureReady={handleCapture} />
+        <FacePrefilter onCaptureReady={handleCapture} onCancel={onCancel} />
       </div>
       {loading && <div className={styles.loading}><Spinner /> Registering…</div>}
       <StatusBanner message={status} onDismiss={() => setStatus('')} />
-      <button onClick={onCancel} className={styles.cancelBtn}>Cancel</button>
     </div>
   );
 };

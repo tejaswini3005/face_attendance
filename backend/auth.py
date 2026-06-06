@@ -38,6 +38,7 @@ async def get_current_user(
     credentials: HTTPBasicCredentials = Depends(security),
     db: AsyncSession = Depends(get_db)
 ):
+    print(f"[AUTH] username={credentials.username!r}")
     result = await db.execute(
         select(Dealer)
         .options(selectinload(Dealer.permissions))

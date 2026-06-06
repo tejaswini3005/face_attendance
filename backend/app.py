@@ -1,8 +1,9 @@
 import time
 import traceback
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from .routes import employees, attendance, auth, users, permissions
 from .config import settings
@@ -21,7 +22,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -77,3 +78,12 @@ app.include_router(attendance.router,  prefix="/api/attendance", tags=["Attendan
 app.include_router(auth.router,        prefix="/api",            tags=["Authentication"])
 app.include_router(users.router,       prefix="/api",            tags=["Users"])
 app.include_router(permissions.router, prefix="/api",            tags=["Permissions"])
+
+# ── Serve React frontend ───────────────────────────────────────────────────
+_frontend = os.path.join(os.path.dirname(__file__), "..", "frontend", "build")
+if os.path.isdir(_frontend):
+    app.mount("/static", StaticFiles(directory=os.path.join(_frontend, "static")), name="static")
+
+    @app.get("/{full_path:path}")
+    async def serve_frontend(full_path: str):
+        return FileResponse(os.path.join(_frontend, "index.html"))

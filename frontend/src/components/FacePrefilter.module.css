@@ -109,3 +109,17 @@
 }
 .actionBtn { background: #4a90d9; color: white; }
 .captureBtn { background: #27ae60; color: white; }
+.cancelBtn {
+  padding: 0.55rem 1.2rem;
+  border-radius: 2rem;
+  border: 1.5px solid #e8d0b8;
+  background: transparent;
+  color: #a08060;
+  font-size: 0.83rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.cancelBtn:hover {
+  border-color: #c5532e;
+  color: #c5532e;
+}
