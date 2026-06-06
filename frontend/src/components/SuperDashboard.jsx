@@ -209,7 +209,6 @@ function SuperDashboard({ user, setUser }) {
           </div>
         </div>
 
-        <SpoofDashboard />
         <AttendanceDashboard
           canModify={true}
           showManualEntry={true}
@@ -418,6 +417,8 @@ function SuperDashboard({ user, setUser }) {
           </p>
           <PermissionPanel users={users} />
         </div>
+
+        <SpoofDashboard />
       </div>
 
       {/* ── Modals ── */}
