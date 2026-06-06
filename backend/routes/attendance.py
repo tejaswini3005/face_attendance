@@ -21,10 +21,6 @@ from ..services.attendance import (
     log_spoof_attempt,
     fetch_logs,
     fetch_logs_for_employee,
-    validate_employee_location,
-    create_location_override,
-    revoke_location_override,
-    get_active_overrides,
     update_log_status,
     delete_log,
     create_manual_log,
@@ -39,14 +35,6 @@ router = APIRouter()
 # ─────────────────────────────────────────────────────────────
 # 📦 REQUEST SCHEMAS
 # ─────────────────────────────────────────────────────────────
-
-class LocationOverrideRequest(BaseModel):
-    employee_id: str
-    override_latitude: float
-    override_longitude: float
-    reason: str
-    valid_until: Optional[datetime] = None
-
 
 class ManualLogRequest(BaseModel):
     employee_id: str
@@ -175,15 +163,10 @@ def _parse_optional_float(value: Optional[str]) -> Optional[float]:
 async def verify(
     employee_id: str = Form(...),
     file: UploadFile = File(...),
-    latitude: Optional[str] = Form(None),
-    longitude: Optional[str] = Form(None),
 ):
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8]
     print(f"\n[VERIFY:{debug_id}] ── START (employee_id={employee_id}) ──")
-
-    emp_lat = _parse_optional_float(latitude)
-    emp_lon = _parse_optional_float(longitude)
 
     contents = await file.read()
     img = _decode_upload(contents, debug_id)
@@ -204,8 +187,6 @@ async def verify(
             await log_spoof_attempt(
                 employee_id=employee_id,
                 failure_reason="SPOOF_DETECTED",
-                latitude=emp_lat,
-                longitude=emp_lon
             )
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
@@ -220,54 +201,27 @@ async def verify(
             "message": "Face does not match the provided LMS ID. Try in better lighting or ensure your face is clearly visible."
         })
 
-    geo_result = {"allowed": True, "distance": None, "overridden": False, "reason": "No GPS provided"}
-    if emp_lat is not None and emp_lon is not None:
-        geo_result = await validate_employee_location(employee_id, emp_lat, emp_lon)
-        if not geo_result["allowed"]:
-            await log_spoof_attempt(
-                employee_id=employee_id,
-                failure_reason="OUT_OF_RANGE",
-                latitude=emp_lat,
-                longitude=emp_lon
-            )
-            raise HTTPException(403, detail={
-                "code": "OUT_OF_RANGE",
-                "message": geo_result["reason"],
-                "distance_meters": geo_result["distance"]
-            })
-
-    await log_attendance(
-        employee_id=employee["employee_id"],
-        latitude=emp_lat,
-        longitude=emp_lon,
-        distance_from_dealer=geo_result.get("distance"),
-        location_overridden=geo_result.get("overridden", False)
-    )
+    await log_attendance(employee_id=employee["employee_id"])
 
     await log_verification_success(
         employee_id=employee["employee_id"],
         similarity_score=employee.get("similarity"),
-        latitude=emp_lat,
-        longitude=emp_lon
     )
 
     elapsed = round((time.perf_counter() - t0) * 1000)
     print(
         f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
-        f"sim={employee.get('similarity', 0.0):.4f} dist={geo_result.get('distance')}m "
-        f"override={geo_result.get('overridden')} in {elapsed}ms"
+        f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms"
     )
 
     return {
-        "status":              "success",
-        "employee_id":         employee["employee_id"],
-        "employee_name":       employee["name"],
-        "lms_id":              employee["employee_id"],
-        "similarity":          round(employee.get("similarity", 0.0), 4),
-        "message":             "Attendance marked successfully",
-        "processing_ms":       elapsed,
-        "distance_meters":     geo_result.get("distance"),
-        "location_overridden": geo_result.get("overridden", False),
+        "status":        "success",
+        "employee_id":   employee["employee_id"],
+        "employee_name": employee["name"],
+        "lms_id":        employee["employee_id"],
+        "similarity":    round(employee.get("similarity", 0.0), 4),
+        "message":       "Attendance marked successfully",
+        "processing_ms": elapsed,
     }
 
 
@@ -278,15 +232,10 @@ async def verify(
 @router.post("/auto-search")
 async def auto_search_attendance(
     file: UploadFile = File(...),
-    latitude: Optional[str] = Form(None),
-    longitude: Optional[str] = Form(None),
 ):
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8]
     print(f"\n[AUTO-SEARCH:{debug_id}] ── START ──")
-
-    emp_lat = _parse_optional_float(latitude)
-    emp_lon = _parse_optional_float(longitude)
 
     contents = await file.read()
     img = _decode_upload(contents, debug_id)
@@ -306,8 +255,6 @@ async def auto_search_attendance(
         if "Liveness check failed" in (error_msg or ""):
             await log_spoof_attempt(
                 failure_reason="SPOOF_DETECTED",
-                latitude=emp_lat,
-                longitude=emp_lon
             )
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
@@ -319,53 +266,27 @@ async def auto_search_attendance(
 
     employee_id = result["employee_id"]
 
-    geo_result = {"allowed": True, "distance": None, "overridden": False, "reason": "No GPS provided"}
-    if emp_lat is not None and emp_lon is not None:
-        geo_result = await validate_employee_location(employee_id, emp_lat, emp_lon)
-        if not geo_result["allowed"]:
-            await log_spoof_attempt(
-                employee_id=employee_id,
-                failure_reason="OUT_OF_RANGE",
-                latitude=emp_lat,
-                longitude=emp_lon
-            )
-            raise HTTPException(403, detail={
-                "code": "OUT_OF_RANGE",
-                "message": geo_result["reason"],
-                "distance_meters": geo_result["distance"]
-            })
-
-    await log_attendance(
-        employee_id=employee_id,
-        latitude=emp_lat,
-        longitude=emp_lon,
-        distance_from_dealer=geo_result.get("distance"),
-        location_overridden=geo_result.get("overridden", False)
-    )
+    await log_attendance(employee_id=employee_id)
 
     await log_verification_success(
         employee_id=employee_id,
         similarity_score=result["score"],
-        latitude=emp_lat,
-        longitude=emp_lon
     )
 
     elapsed = round((time.perf_counter() - t0) * 1000)
     print(
         f"[AUTO-SEARCH:{debug_id}] ✅ Matched {employee_id} ({result['name']}) "
-        f"sim={result['score']:.4f} dist={geo_result.get('distance')}m in {elapsed}ms"
+        f"sim={result['score']:.4f} in {elapsed}ms"
     )
 
     return {
-        "status":              "success",
-        "employee_id":         employee_id,
-        "employee_name":       result["name"],
-        "lms_id":              employee_id,
-        "similarity":          round(result["score"], 4),
-        "message":             "Attendance marked via auto face search",
-        "processing_ms":       elapsed,
-        "distance_meters":     geo_result.get("distance"),
-        "location_overridden": geo_result.get("overridden", False),
+        "status":        "success",
+        "employee_id":   employee_id,
+        "employee_name": result["name"],
+        "lms_id":        employee_id,
+        "similarity":    round(result["score"], 4),
+        "message":       "Attendance marked via auto face search",
+        "processing_ms": elapsed,
     }
 
 
@@ -415,11 +336,7 @@ async def remove_log(log_id: str):
 # 📤 EXPORT
 # ─────────────────────────────────────────────────────────────
 
-EXPORT_FIELDS = [
-    "id", "employee_id", "employee_name", "status",
-    "timestamp", "latitude", "longitude",
-    "distance_from_dealer", "location_overridden",
-]
+EXPORT_FIELDS = ["id", "employee_id", "employee_name", "status", "timestamp"]
 
 
 @router.get("/export")
@@ -494,7 +411,7 @@ async def export_attendance(
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=1*cm, rightMargin=1*cm)
         styles = getSampleStyleSheet()
-        visible_fields = ["employee_id", "employee_name", "status", "timestamp", "distance_from_dealer"]
+        visible_fields = ["employee_id", "employee_name", "status", "timestamp"]
         headers = [f.replace("_", " ").title() for f in visible_fields]
         data = [headers] + [[str(log.get(f, "")) for f in visible_fields] for log in logs]
         table = Table(data, repeatRows=1)
@@ -524,44 +441,6 @@ async def export_attendance(
 
 
 # ─────────────────────────────────────────────────────────────
-# 📍 LOCATION OVERRIDE ROUTES
-# ─────────────────────────────────────────────────────────────
-
-@router.post("/location-override")
-async def create_override(body: LocationOverrideRequest, current_user=Depends(get_current_user)):
-    if current_user["role"] not in ("admin", "dealer", "superadmin", "super"):
-        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "Only admins or dealers can grant location overrides."})
-    override = await create_location_override(
-        employee_id=body.employee_id,
-        dealer_id=current_user["id"],
-        override_lat=body.override_latitude,
-        override_lon=body.override_longitude,
-        reason=body.reason,
-        approved_by=current_user["username"],
-        valid_until=body.valid_until
-    )
-    return {"status": "success", "override": override}
-
-
-@router.delete("/location-override/{override_id}")
-async def revoke_override(override_id: str, current_user=Depends(get_current_user)):
-    if current_user["role"] not in ("admin", "dealer", "superadmin", "super"):
-        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "Only admins or dealers can revoke location overrides."})
-    revoked = await revoke_location_override(override_id)
-    if not revoked:
-        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Override {override_id} not found."})
-    return {"status": "success", "revoked_override_id": override_id}
-
-
-@router.get("/location-overrides")
-async def list_overrides(current_user=Depends(get_current_user)):
-    if current_user["role"] not in ("admin", "dealer", "superadmin", "super"):
-        raise HTTPException(403, detail={"code": "FORBIDDEN", "message": "Access denied."})
-    overrides = await get_active_overrides(current_user["id"])
-    return {"status": "success", "overrides": overrides}
-
-
-# ─────────────────────────────────────────────────────────────
 # 📊 SPOOF STATS
 # ─────────────────────────────────────────────────────────────
 
@@ -587,27 +466,15 @@ async def get_spoof_stats():
             GROUP BY TO_CHAR(timestamp, 'YYYY-MM')
             ORDER BY month
         """))
-        out_of_range = await session.execute(text("""
-            SELECT DATE(timestamp) as day, COUNT(*) as attempts
-            FROM verification_logs
-            WHERE failure_reason = 'OUT_OF_RANGE'
-              AND timestamp >= NOW() - INTERVAL '7 days'
-            GROUP BY DATE(timestamp)
-            ORDER BY day
-        """))
-        total_spoof       = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'SPOOF_DETECTED'"))).scalar()
-        total_out_of_range = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'OUT_OF_RANGE'"))).scalar()
-        total_success     = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE success = true"))).scalar()
+        total_spoof   = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'SPOOF_DETECTED'"))).scalar()
+        total_success = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE success = true"))).scalar()
 
-        total_all = total_spoof + total_out_of_range + total_success
+        total_all = total_spoof + total_success
 
         return {
             "weekly":               [{"day": str(r[0]), "attempts": r[1]} for r in weekly.fetchall()],
             "monthly":              [{"month": r[0], "attempts": r[1]} for r in monthly.fetchall()],
-            "out_of_range_weekly":  [{"day": str(r[0]), "attempts": r[1]} for r in out_of_range.fetchall()],
             "total_spoof_attempts": total_spoof,
-            "total_out_of_range":   total_out_of_range,
             "total_successful":     total_success,
             "spoof_rate":           round(total_spoof / total_all * 100, 1) if total_all > 0 else 0,
-            "out_of_range_rate":    round(total_out_of_range / total_all * 100, 1) if total_all > 0 else 0,
         }

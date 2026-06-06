@@ -20,17 +20,11 @@ class Dealer(Base):
     role = Column(String, default="dealer")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    # ✅ NEW: Dealer's physical location for attendance geofencing
-    latitude = Column(Float, nullable=True)
-    longitude = Column(Float, nullable=True)
-    radius_meters = Column(Float, default=100.0)  # Default 100m radius
-
     # Relationships
     permissions = relationship("DealerPermission", back_populates="dealer", uselist=False, cascade="all, delete-orphan")
     employees = relationship("Employee", back_populates="dealer", cascade="all, delete-orphan")
     devices = relationship("Device", back_populates="dealer", cascade="all, delete-orphan")
     sessions = relationship("Session", back_populates="dealer", cascade="all, delete-orphan")
-    location_overrides = relationship("LocationOverride", back_populates="dealer", cascade="all, delete-orphan")  # ✅ NEW
 
 
 class DealerPermission(Base):
@@ -63,7 +57,6 @@ class Employee(Base):
     dealer = relationship("Dealer", back_populates="employees")
     attendance_logs = relationship("AttendanceLog", back_populates="employee", cascade="all, delete-orphan")
     verification_logs = relationship("VerificationLog", back_populates="employee", cascade="all, delete-orphan")
-    location_overrides = relationship("LocationOverride", back_populates="employee", cascade="all, delete-orphan")  # ✅ NEW
 
 
 class Device(Base):
@@ -86,12 +79,6 @@ class AttendanceLog(Base):
     status = Column(String, nullable=False)  # "present", "clock_in", "clock_out"
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
-    # ✅ NEW: Store where attendance was marked from
-    latitude = Column(Float, nullable=True)
-    longitude = Column(Float, nullable=True)
-    distance_from_dealer = Column(Float, nullable=True)   # in meters
-    location_overridden = Column(Boolean, default=False)  # True if admin bypassed geo-check
-
     employee = relationship("Employee", back_populates="attendance_logs")
 
 
@@ -110,32 +97,9 @@ class VerificationLog(Base):
     failure_reason = Column(Text, nullable=True)  # "SPOOF_DETECTED", "BELOW_THRESHOLD", "OUT_OF_RANGE"
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
-    # ✅ NEW: Log location at time of scan attempt
-    latitude = Column(Float, nullable=True)
-    longitude = Column(Float, nullable=True)
-
     employee = relationship("Employee", back_populates="verification_logs")
     device = relationship("Device", back_populates="verification_logs")
 
-
-# ✅ NEW: Stores admin-approved location overrides for out-of-range attendance
-class LocationOverride(Base):
-    __tablename__ = "location_overrides"
-
-    id = Column(String, primary_key=True, default=generate_uuid)
-    employee_id = Column(String, ForeignKey("employees.employee_id", ondelete="CASCADE"), nullable=False)
-    dealer_id = Column(String, ForeignKey("dealers.id", ondelete="CASCADE"), nullable=False)
-
-    override_latitude = Column(Float, nullable=False)   # The alternate location approved
-    override_longitude = Column(Float, nullable=False)
-    reason = Column(Text, nullable=False)               # Why override was granted
-    approved_by = Column(String, nullable=False)        # Admin/dealer username who approved
-    is_active = Column(Boolean, default=True)           # Can be revoked later
-    valid_until = Column(DateTime(timezone=True), nullable=True)  # Optional expiry
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-    employee = relationship("Employee", back_populates="location_overrides")
-    dealer = relationship("Dealer", back_populates="location_overrides")
 
 
 class Session(Base):

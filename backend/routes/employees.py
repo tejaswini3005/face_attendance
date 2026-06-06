@@ -1,6 +1,6 @@
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List
 import numpy as np
 import cv2
 import uuid
@@ -18,9 +18,6 @@ from ..services.attendance import (
     get_employee_status,
     employee_exists,
     find_employee_by_embedding,
-    create_location_override,
-    revoke_location_override,
-    get_active_overrides,
 )
 from ..config import settings
 from ..utils.alignment import crop_face_with_landmarks_with_origin, get_face_landmarks
@@ -31,21 +28,6 @@ router = APIRouter()
 # ─────────────────────────────────────────────────────────────
 # 📦 REQUEST SCHEMAS
 # ─────────────────────────────────────────────────────────────
-
-class UpdateDealerLocationRequest(BaseModel):
-    latitude: float
-    longitude: float
-    radius_meters: Optional[float] = 100.0
-
-
-class LocationOverrideRequest(BaseModel):
-    employee_id: str
-    override_latitude: float
-    override_longitude: float
-    reason: str
-    valid_until: Optional[str] = None
-
-
 # ─────────────────────────────────────────────────────────────
 # 🛠️ INTERNAL HELPERS
 # ─────────────────────────────────────────────────────────────
@@ -307,138 +289,6 @@ async def update_face(
         "photos_used":   len(embeddings_list),
         "photos_failed": failed,
     }
-
-
-# ─────────────────────────────────────────────────────────────
-# 📍 DEALER LOCATION MANAGEMENT
-# ─────────────────────────────────────────────────────────────
-
-@router.put("/dealer/location")
-async def update_dealer_location(
-    body: UpdateDealerLocationRequest,
-    current_user=Depends(get_current_user)
-):
-    if current_user["role"] not in ("dealer", "admin", "superadmin"):
-        raise HTTPException(403, "Only dealers or admins can set location")
-
-    from ..database import AsyncSessionLocal
-    from sqlalchemy import text
-
-    async with AsyncSessionLocal() as session:
-        result = await session.execute(
-            text("""
-                UPDATE dealers
-                SET latitude = :lat,
-                    longitude = :lon,
-                    radius_meters = :radius
-                WHERE id = :dealer_id
-            """),
-            {
-                "lat":       body.latitude,
-                "lon":       body.longitude,
-                "radius":    body.radius_meters,
-                "dealer_id": current_user["id"]
-            }
-        )
-        await session.commit()
-
-        if result.rowcount == 0:
-            raise HTTPException(404, "Dealer not found")
-
-    print(
-        f"[LOCATION] Dealer {current_user['id']} set location: "
-        f"({body.latitude}, {body.longitude}) radius={body.radius_meters}m"
-    )
-
-    return {
-        "status":        "success",
-        "message":       "Dealer location updated successfully",
-        "latitude":      body.latitude,
-        "longitude":     body.longitude,
-        "radius_meters": body.radius_meters
-    }
-
-
-@router.get("/dealer/location")
-async def get_dealer_location(current_user=Depends(get_current_user)):
-    from ..database import AsyncSessionLocal
-    from sqlalchemy import text
-
-    async with AsyncSessionLocal() as session:
-        result = await session.execute(
-            text("SELECT latitude, longitude, radius_meters FROM dealers WHERE id = :id"),
-            {"id": current_user["id"]}
-        )
-        row = result.fetchone()
-
-    if not row:
-        raise HTTPException(404, "Dealer not found")
-
-    return {
-        "latitude":      row[0],
-        "longitude":     row[1],
-        "radius_meters": row[2],
-        "location_set":  row[0] is not None and row[1] is not None
-    }
-
-
-# ─────────────────────────────────────────────────────────────
-# 📍 LOCATION OVERRIDE MANAGEMENT (Dealer → Employee)
-# ─────────────────────────────────────────────────────────────
-
-@router.post("/employees/{emp_id}/location-override")
-async def grant_location_override(
-    emp_id: str,
-    body: LocationOverrideRequest,
-    current_user=Depends(get_current_user)
-):
-    if current_user["role"] not in ("dealer", "admin", "superadmin"):
-        raise HTTPException(403, "Only dealers or admins can grant location overrides")
-
-    if not await employee_exists(emp_id):
-        raise HTTPException(404, f"Employee {emp_id} not found")
-
-    from datetime import datetime
-    valid_until = None
-    if body.valid_until:
-        try:
-            valid_until = datetime.fromisoformat(body.valid_until)
-        except ValueError:
-            raise HTTPException(400, "Invalid valid_until format. Use ISO datetime (e.g. 2026-06-10T18:00:00)")
-
-    override = await create_location_override(
-        employee_id=emp_id,
-        dealer_id=current_user["id"],
-        override_lat=body.override_latitude,
-        override_lon=body.override_longitude,
-        reason=body.reason,
-        approved_by=current_user["username"],
-        valid_until=valid_until
-    )
-    return {"status": "success", "override": override}
-
-
-@router.delete("/employees/location-override/{override_id}")
-async def remove_location_override(
-    override_id: str,
-    current_user=Depends(get_current_user)
-):
-    if current_user["role"] not in ("dealer", "admin", "superadmin"):
-        raise HTTPException(403, "Only dealers or admins can revoke location overrides")
-
-    revoked = await revoke_location_override(override_id)
-    if not revoked:
-        raise HTTPException(404, f"Override {override_id} not found or already inactive")
-    return {"status": "success", "revoked_override_id": override_id}
-
-
-@router.get("/employees/location-overrides/active")
-async def list_active_overrides(current_user=Depends(get_current_user)):
-    if current_user["role"] not in ("dealer", "admin", "superadmin"):
-        raise HTTPException(403, "Access denied")
-
-    overrides = await get_active_overrides(current_user["id"])
-    return {"status": "success", "overrides": overrides}
 
 
 # ─────────────────────────────────────────────────────────────

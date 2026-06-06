@@ -17,7 +17,12 @@ class Settings(BaseSettings):
     QDRANT_HOST: str = "localhost"
     QDRANT_PORT: int = 6333
     QDRANT_COLLECTION: str = "face_embeddings"
+    QDRANT_URL: str = ""
+    QDRANT_API_KEY: str = ""
     VECTOR_SIZE: int = 512
+
+    # Security
+    ALLOWED_ORIGINS: str = ""  # comma separated, empty = allow all
 
     # Models
     MODEL_DIR: str = str(BASE_DIR / "models")

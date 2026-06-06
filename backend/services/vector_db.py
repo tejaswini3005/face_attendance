@@ -3,6 +3,7 @@
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct, Filter, FieldCondition, MatchValue
 from ..config import settings
+import os
 import uuid
 import numpy as np
 from typing import Optional, Dict, List
@@ -14,7 +15,8 @@ if getattr(settings, "QDRANT_URL", None):
         api_key=getattr(settings, "QDRANT_API_KEY", None)
     )
 else:
-    _global_client = QdrantClient(path="./qdrant_data")
+    _qdrant_path = os.environ.get("QDRANT_PATH", "./qdrant_data")
+    _global_client = QdrantClient(path=_qdrant_path)
 
 
 class QdrantDB:
