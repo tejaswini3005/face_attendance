@@ -10,7 +10,6 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SILENT_FACE_ROOT = BACKEND_ROOT / "models" / "Silent-Face-Anti-Spoofing"
 ONNX_DIR = BACKEND_ROOT / "models" / "fasnet_onnx"
 
-# Still need parse_model_name to get input size and scale per model
 _sf_path = str(SILENT_FACE_ROOT)
 if _sf_path not in sys.path:
     sys.path.insert(0, _sf_path)

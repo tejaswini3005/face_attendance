@@ -1,4 +1,3 @@
-// src/components/FacePrefilter.jsx
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import styles from "./FacePrefilter.module.css";
 import BrightnessFlash from "./BrightnessFlash";
@@ -21,9 +20,8 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
   const [isCapturingSequence, setIsCapturingSequence] = useState(false);
 
 
-
   // ─────────────────────────────────────────────────────────────
-  // 📷 CAMERA HELPERS
+  // CAMERA HELPERS
   // ─────────────────────────────────────────────────────────────
 
   const stopVideoTracks = () => {
@@ -157,11 +155,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
     });
   };
 
-
-  // ─────────────────────────────────────────────────────────────
-  // 📸 CAPTURE SEQUENCE
-  // ─────────────────────────────────────────────────────────────
-
   const capture = async () => {
     if (isCapturingSequence) return;
 
@@ -186,7 +179,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
 
       setStatus("✅ Both images captured successfully!");
 
-      // ✅ Pass images AND location to parent
       setTimeout(() => {
         onCaptureReady(finalImages);
       }, 300);
@@ -201,10 +193,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
   };
 
 
-  // ─────────────────────────────────────────────────────────────
-  // 🔁 LIFECYCLE
-  // ─────────────────────────────────────────────────────────────
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -215,11 +203,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
     };
   }, []);
 
-
-
-  // ─────────────────────────────────────────────────────────────
-  // 🖼️ RENDER
-  // ─────────────────────────────────────────────────────────────
 
   return (
     <div className={styles.container}>
