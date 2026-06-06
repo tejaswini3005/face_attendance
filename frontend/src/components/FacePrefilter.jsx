@@ -1,4 +1,3 @@
-// src/components/FacePrefilter.jsx
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import styles from "./FacePrefilter.module.css";
 import BrightnessFlash from "./BrightnessFlash";
@@ -20,68 +19,9 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
   const [captureIndicator, setCaptureIndicator] = useState(false);
   const [isCapturingSequence, setIsCapturingSequence] = useState(false);
 
-  // ✅ NEW: Location states
-  const [locationStatus, setLocationStatus] = useState("idle"); // idle | fetching | success | denied | unavailable
-  const [location, setLocation] = useState(null); // { latitude, longitude }
-  const [locationError, setLocationError] = useState("");
-
 
   // ─────────────────────────────────────────────────────────────
-  // 📍 LOCATION HELPERS
-  // ─────────────────────────────────────────────────────────────
-
-  const fetchLocation = useCallback(() => {
-    if (!navigator.geolocation) {
-      setLocationStatus("unavailable");
-      setLocationError("Geolocation is not supported by your browser.");
-      return;
-    }
-
-    setLocationStatus("fetching");
-    setLocationError("");
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (!mountedRef.current) return;
-        setLocation({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-        });
-        setLocationStatus("success");
-        console.log(
-          `[LOCATION] GPS obtained: (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)})`
-        );
-      },
-      (err) => {
-        if (!mountedRef.current) return;
-        setLocationStatus("denied");
-        setLocation(null);
-        switch (err.code) {
-          case err.PERMISSION_DENIED:
-            setLocationError("Location access denied. Attendance may fail if your dealer requires location.");
-            break;
-          case err.POSITION_UNAVAILABLE:
-            setLocationError("Location unavailable. Please check your GPS.");
-            break;
-          case err.TIMEOUT:
-            setLocationError("Location request timed out. Please try again.");
-            break;
-          default:
-            setLocationError("Could not get location.");
-        }
-        console.warn("[LOCATION] Failed:", err.message);
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 60000, // cache for 1 min
-      }
-    );
-  }, []);
-
-
-  // ─────────────────────────────────────────────────────────────
-  // 📷 CAMERA HELPERS
+  // CAMERA HELPERS
   // ─────────────────────────────────────────────────────────────
 
   const stopVideoTracks = () => {
@@ -115,9 +55,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
 
     stopVideoTracks();
     resetVideoElement();
-
-    // ✅ Fetch location when camera starts
-    fetchLocation();
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -177,7 +114,7 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
       setCamError(`Camera error: ${err.message}`);
       setStatus("Camera unavailable");
     }
-  }, [fetchLocation]);
+  }, []);
 
   const stopCamera = () => {
     setCameraActive(false);
@@ -187,9 +124,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
     videoReadyRef.current = false;
     setCaptureCount(0);
     setCapturedImages([]);
-    setLocation(null);
-    setLocationStatus("idle");
-    setLocationError("");
     setStatus("Camera stopped");
   };
 
@@ -221,25 +155,12 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
     });
   };
 
-
-  // ─────────────────────────────────────────────────────────────
-  // 📸 CAPTURE SEQUENCE
-  // ─────────────────────────────────────────────────────────────
-
   const capture = async () => {
     if (isCapturingSequence) return;
 
     try {
       setIsCapturingSequence(true);
       setCaptureEnabled(false);
-
-      // ✅ Re-fetch location if not yet obtained
-      if (locationStatus !== "success") {
-        setStatus("Fetching your location…");
-        fetchLocation();
-        // Give it 2 seconds to resolve before continuing
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
 
       setStatus("Capturing image 1 of 2...");
       const firstImage = await captureSingleImage();
@@ -258,9 +179,8 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
 
       setStatus("✅ Both images captured successfully!");
 
-      // ✅ Pass images AND location to parent
       setTimeout(() => {
-        onCaptureReady(finalImages, location);
+        onCaptureReady(finalImages);
       }, 300);
 
     } catch (err) {
@@ -273,10 +193,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
   };
 
 
-  // ─────────────────────────────────────────────────────────────
-  // 🔁 LIFECYCLE
-  // ─────────────────────────────────────────────────────────────
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -287,69 +203,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
     };
   }, []);
 
-
-  // ─────────────────────────────────────────────────────────────
-  // 🎨 LOCATION BADGE HELPER
-  // ─────────────────────────────────────────────────────────────
-
-  const renderLocationBadge = () => {
-    if (locationStatus === "idle") return null;
-
-    const badge = {
-      fetching:    { icon: "⏳", text: "Fetching location…",          color: "#f0a500" },
-      success:     { icon: "📍", text: `Location obtained`,            color: "#4CAF50" },
-      denied:      { icon: "⚠️", text: locationError,                  color: "#ff9800" },
-      unavailable: { icon: "❌", text: "Geolocation not supported",    color: "#f44336" },
-    }[locationStatus];
-
-    if (!badge) return null;
-
-    return (
-      <div style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "6px",
-        padding: "6px 12px",
-        borderRadius: "8px",
-        backgroundColor: badge.color + "22",
-        border: `1px solid ${badge.color}`,
-        fontSize: "0.8rem",
-        color: badge.color,
-        marginTop: "8px",
-        flexWrap: "wrap",
-      }}>
-        <span>{badge.icon}</span>
-        <span>{badge.text}</span>
-        {locationStatus === "success" && location && (
-          <span style={{ opacity: 0.7, fontSize: "0.75rem" }}>
-            ({location.latitude.toFixed(4)}, {location.longitude.toFixed(4)})
-          </span>
-        )}
-        {(locationStatus === "denied" || locationStatus === "unavailable") && (
-          <button
-            onClick={fetchLocation}
-            style={{
-              marginLeft: "auto",
-              padding: "2px 8px",
-              fontSize: "0.75rem",
-              borderRadius: "4px",
-              border: `1px solid ${badge.color}`,
-              background: "transparent",
-              color: badge.color,
-              cursor: "pointer",
-            }}
-          >
-            Retry
-          </button>
-        )}
-      </div>
-    );
-  };
-
-
-  // ─────────────────────────────────────────────────────────────
-  // 🖼️ RENDER
-  // ─────────────────────────────────────────────────────────────
 
   return (
     <div className={styles.container}>
@@ -377,9 +230,6 @@ const FacePrefilter = ({ onCaptureReady, onCancel }) => {
           )}
         </div>
       )}
-
-      {/* Location badge */}
-      {renderLocationBadge()}
 
       {/* Controls */}
       <div className={styles.controls}>
