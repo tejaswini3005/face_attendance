@@ -1,5 +1,4 @@
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
-from pydantic import BaseModel
 from typing import List
 import numpy as np
 import cv2
@@ -20,20 +19,13 @@ from ..services.attendance import (
     find_employee_by_embedding,
 )
 from ..config import settings
-from ..utils.alignment import crop_face_with_landmarks_with_origin, get_face_landmarks
+from ..utils.alignment import get_face_landmarks
 
 router = APIRouter()
 
 
-# ─────────────────────────────────────────────────────────────
-# 📦 REQUEST SCHEMAS
-# ─────────────────────────────────────────────────────────────
-# ─────────────────────────────────────────────────────────────
-# 🛠️ INTERNAL HELPERS
-# ─────────────────────────────────────────────────────────────
-
 def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
-    """Fallback chain: YOLO → MediaPipe → geometry. Never returns NaN."""
+    """Fallback chain: YOLO -> MediaPipe -> geometry. Never returns NaN."""
 
     if yolo_kpts is not None:
         kpts = np.array(yolo_kpts, dtype=np.float32)
@@ -83,7 +75,7 @@ def _decode_image(contents: bytes) -> np.ndarray:
 
 
 def _extract_embedding(img: np.ndarray, debug_id: str = "NO_ID", check_liveness: bool = False):
-    """Full pipeline: detect → liveness → align → embed."""
+    """Full pipeline: detect -> liveness -> align -> embed."""
     detection = detector.detect(img, debug_id=debug_id)
     if not detection:
         raise HTTPException(400, "No face detected in image")
@@ -98,7 +90,7 @@ def _extract_embedding(img: np.ndarray, debug_id: str = "NO_ID", check_liveness:
         if not is_real:
             reason = spoof_details.get("reason", "Spoof detected")
             print(f"[REJECT:{debug_id}] Liveness failed: {reason}")
-            raise HTTPException(400, f"Liveness check failed: {reason}")
+            raise HTTPException(400, "Liveness check failed")
         print(f"[LIVENESS:{debug_id}] Passed")
 
     if kpts_abs.ndim == 1:
@@ -114,10 +106,6 @@ def _extract_embedding(img: np.ndarray, debug_id: str = "NO_ID", check_liveness:
     keypoints_rel = kpts_abs - crop_origin
     return recognizer.get_embedding(face_crop, keypoints_rel, debug_id=debug_id)
 
-
-# ─────────────────────────────────────────────────────────────
-# 👤 EMPLOYEE REGISTRATION
-# ─────────────────────────────────────────────────────────────
 
 @router.post("/register")
 async def register(
@@ -170,7 +158,7 @@ async def register(
     await register_employee(employee_id, name, all_templates, current_user["id"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(f"[REGISTER:{debug_id}] ✅ {employee_id} ({name}) registered in {elapsed}ms")
+    print(f"[REGISTER:{debug_id}] {employee_id} ({name}) registered in {elapsed}ms")
 
     return {
         "status":      "success",
@@ -181,70 +169,58 @@ async def register(
     }
 
 
-# ─────────────────────────────────────────────────────────────
-# 📋 LIST / GET EMPLOYEES
-# ─────────────────────────────────────────────────────────────
-
 @router.get("/employees")
 async def get_all_employees(user=Depends(get_current_user)):
-    return await list_employees()
+    dealer_id = None if user["role"] == "super" else user["id"]
+    return await list_employees(dealer_id)
 
 
 @router.get("/employees/{emp_id}")
 async def get_employee(emp_id: str, user=Depends(get_current_user)):
-    status = await get_employee_status(emp_id)
+    dealer_id = None if user["role"] == "super" else user["id"]
+    status = await get_employee_status(emp_id, dealer_id)
     if not status.get("exists"):
         raise HTTPException(404, f"Employee {emp_id} not found")
     return status
 
 
-# ─────────────────────────────────────────────────────────────
-# 🗑️ DELETE EMPLOYEE
-# ─────────────────────────────────────────────────────────────
-
 @router.delete("/employees/{emp_id}")
 async def remove_employee(
     emp_id: str,
-    _=Depends(require_permission("can_delete_employee"))
+    current_user=Depends(require_permission("can_delete_employee"))
 ):
-    success = await delete_employee(emp_id)
+    dealer_id = None if current_user["role"] == "super" else current_user["id"]
+    success = await delete_employee(emp_id, dealer_id)
     if not success:
         raise HTTPException(404, f"Employee {emp_id} not found")
     return {"message": f"Employee {emp_id} deleted successfully"}
 
 
-# ─────────────────────────────────────────────────────────────
-# ✏️ UPDATE EMPLOYEE NAME
-# ─────────────────────────────────────────────────────────────
-
 @router.put("/employees/{emp_id}/name")
 async def update_name(
     emp_id: str,
     name: str = Form(...),
-    _=Depends(require_permission("can_add_employee"))
+    current_user=Depends(require_permission("can_add_employee"))
 ):
     name = name.strip()
     if len(name.split()) < 2:
         raise HTTPException(400, "Please enter full name (first + last)")
 
-    success = await update_employee_name(emp_id, name)
+    dealer_id = None if current_user["role"] == "super" else current_user["id"]
+    success = await update_employee_name(emp_id, name, dealer_id)
     if not success:
         raise HTTPException(404, f"Employee {emp_id} not found")
     return {"message": f"Name updated to '{name}' for employee {emp_id}"}
 
 
-# ─────────────────────────────────────────────────────────────
-# 📸 UPDATE EMPLOYEE FACE
-# ─────────────────────────────────────────────────────────────
-
 @router.put("/employees/{emp_id}/face")
 async def update_face(
     emp_id: str,
     files: List[UploadFile] = File(...),
-    _=Depends(require_permission("can_update_face_id"))
+    current_user=Depends(require_permission("can_update_face_id"))
 ):
     debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[UPDATE FACE:{debug_id}] Updating face for {emp_id}")
+    print(f"[UPDATE FACE:{debug_id}] Updating face for {emp_id}")
 
     if not await employee_exists(emp_id):
         raise HTTPException(404, f"Employee {emp_id} not found")
@@ -279,21 +255,20 @@ async def update_face(
         for emb in embeddings_list
     ]
 
-    success = await update_employee_embedding(emp_id, all_templates)
+    success = await update_employee_embedding(
+        emp_id, all_templates,
+        dealer_id=None if current_user["role"] == "super" else current_user["id"]
+    )
     if not success:
-        raise HTTPException(500, "Database update failed")
+        raise HTTPException(404, f"Employee {emp_id} not found, or not owned by this dealer")
 
-    print(f"[UPDATE FACE:{debug_id}] ✅ Face updated for {emp_id} ({len(embeddings_list)} photos)")
+    print(f"[UPDATE FACE:{debug_id}] Face updated for {emp_id} ({len(embeddings_list)} photos)")
     return {
         "message":       f"Face updated for employee {emp_id}",
         "photos_used":   len(embeddings_list),
         "photos_failed": failed,
     }
 
-
-# ─────────────────────────────────────────────────────────────
-# 🔍 ADMIN ROUTES
-# ─────────────────────────────────────────────────────────────
 
 @router.get("/admin/search/{lms_id}")
 async def search_employee(lms_id: str, _=Depends(require_role("super"))):

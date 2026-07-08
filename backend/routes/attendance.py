@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form, Depends, Query
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends, Query, Header
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from ..services.model_loader import detector, recognizer
 from ..config import settings
 from ..services.antispoof.spoof_pipeline import verify_real_face
-from ..utils.alignment import get_face_landmarks, crop_face_with_landmarks_with_origin
+from ..utils.alignment import get_face_landmarks
 from ..services.attendance import (
     verify_employee_face,
     identify_employee_face,
@@ -27,14 +27,10 @@ from ..services.attendance import (
     log_verification_success,
 )
 from ..services.vector_db import vector_db
-from ..auth import get_current_user
+from ..auth import get_current_user, require_permission
 
 router = APIRouter()
 
-
-# ─────────────────────────────────────────────────────────────
-# 📦 REQUEST SCHEMAS
-# ─────────────────────────────────────────────────────────────
 
 class ManualLogRequest(BaseModel):
     employee_id: str
@@ -45,9 +41,21 @@ class UpdateLogRequest(BaseModel):
     status: str
 
 
-# ─────────────────────────────────────────────────────────────
-# 🛠️ INTERNAL HELPERS
-# ─────────────────────────────────────────────────────────────
+async def verify_device_key(x_device_key: Optional[str] = Header(None)):
+    """Kiosk auth for /verify and /auto-search. No-op until DEVICE_API_KEY is set in config."""
+    expected = getattr(settings, "DEVICE_API_KEY", None)
+    if not expected:
+        return
+    if x_device_key != expected:
+        raise HTTPException(401, detail={"code": "UNAUTHORIZED_DEVICE", "message": "Invalid or missing device key"})
+
+
+def _sanitize_export_field(value):
+    s = str(value) if value is not None else ""
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
 
 def _get_robust_landmarks(img, bbox, yolo_kpts, debug_id=""):
     if yolo_kpts is not None:
@@ -92,16 +100,12 @@ def _check_image_quality(img, debug_id=""):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     brightness = np.mean(gray)
     if brightness < 10:
-        print(f"[QUALITY:{debug_id}] Too dark (brightness={brightness:.0f})")
         return False, "Image too dark. Please ensure adequate lighting."
     if brightness > 220:
-        print(f"[QUALITY:{debug_id}] Too bright (brightness={brightness:.0f})")
         return False, "Image too bright. Please adjust lighting."
     sharpness = cv2.Laplacian(gray, cv2.CV_64F).var()
     if sharpness < 10:
-        print(f"[QUALITY:{debug_id}] Too blurry (sharpness={sharpness:.1f})")
         return False, "Image too blurry. Please hold still and try again."
-    print(f"[QUALITY:{debug_id}] OK (brightness={brightness:.0f}, sharpness={sharpness:.1f})")
     return True, None
 
 
@@ -114,11 +118,7 @@ def _decode_upload(contents: bytes, debug_id=""):
 
 
 def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple:
-    """
-    Full pipeline: detect → liveness → align → embed.
-    Returns (embedding, sharpness, success, error_msg).
-    Sharpness is used for weighted TTA averaging across multiple frames.
-    """
+    """Detect -> liveness -> align -> embed. Returns (embedding, sharpness, success, error_msg)."""
     try:
         detection = detector.detect(img, debug_id=debug_id)
         if not detection:
@@ -137,7 +137,8 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
 
         is_real, spoof_details = verify_real_face(img, bbox, debug_id=debug_id)
         if not is_real:
-            return None, 0.0, False, f"Liveness check failed: {spoof_details.get('reason', 'Unknown')}"
+            print(f"[LIVENESS:{debug_id}] failed - {spoof_details.get('reason', 'unknown')}")
+            return None, 0.0, False, "Liveness check failed"
 
         crop_origin = np.array([max(0, x1), max(0, y1)], dtype=np.float32)
         keypoints_rel = kpts_abs - crop_origin
@@ -145,28 +146,18 @@ def _extract_embedding_single(img: np.ndarray, debug_id: str = "NO_ID") -> tuple
         return embedding, float(sharpness), True, None
 
     except Exception as e:
-        return None, 0.0, False, str(e)
+        print(f"[EMBED:{debug_id}] error: {e}")
+        return None, 0.0, False, "Face processing failed. Please try again."
 
 
-def _parse_optional_float(value: Optional[str]) -> Optional[float]:
-    try:
-        return float(value) if value not in (None, "", "null", "undefined") else None
-    except (ValueError, TypeError):
-        return None
-
-
-# ─────────────────────────────────────────────────────────────
-# ✅ MODE 1: LMS ID + FACE VERIFY
-# ─────────────────────────────────────────────────────────────
-
-@router.post("/verify")
+@router.post("/verify", dependencies=[Depends(verify_device_key)])
 async def verify(
     employee_id: str = Form(...),
     file: UploadFile = File(...),
 ):
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[VERIFY:{debug_id}] ── START (employee_id={employee_id}) ──")
+    print(f"\n[VERIFY:{debug_id}] START (employee_id={employee_id})")
 
     contents = await file.read()
     img = _decode_upload(contents, debug_id)
@@ -183,16 +174,12 @@ async def verify(
 
     embedding, sharpness, success, error_msg = _extract_embedding_single(img, debug_id)
     if not success or embedding is None:
-        if "Liveness check failed" in (error_msg or ""):
-            await log_spoof_attempt(
-                employee_id=employee_id,
-                failure_reason="SPOOF_DETECTED",
-            )
+        if error_msg == "Liveness check failed":
+            await log_spoof_attempt(employee_id=employee_id, failure_reason="SPOOF_DETECTED")
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
     match_threshold = settings.MATCH_THRESHOLD
-    print(f"[VERIFY:{debug_id}] Using threshold={match_threshold:.2f}")
 
     employee = await verify_employee_face(employee_id, embedding, threshold=match_threshold)
     if not employee or not employee.get("verified"):
@@ -202,17 +189,11 @@ async def verify(
         })
 
     await log_attendance(employee_id=employee["employee_id"])
-
-    await log_verification_success(
-        employee_id=employee["employee_id"],
-        similarity_score=employee.get("similarity"),
-    )
+    await log_verification_success(employee_id=employee["employee_id"], similarity_score=employee.get("similarity"))
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(
-        f"[VERIFY:{debug_id}] ✅ {employee['employee_id']} ({employee['name']}) "
-        f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms"
-    )
+    print(f"[VERIFY:{debug_id}] {employee['employee_id']} ({employee['name']}) "
+          f"sim={employee.get('similarity', 0.0):.4f} in {elapsed}ms")
 
     return {
         "status":        "success",
@@ -225,17 +206,13 @@ async def verify(
     }
 
 
-# ─────────────────────────────────────────────────────────────
-# 🔍 MODE 2: AUTO FACE SEARCH (No LMS ID)
-# ─────────────────────────────────────────────────────────────
-
-@router.post("/auto-search")
+@router.post("/auto-search", dependencies=[Depends(verify_device_key)])
 async def auto_search_attendance(
     file: UploadFile = File(...),
 ):
     t0 = time.perf_counter()
     debug_id = str(uuid.uuid4())[:8]
-    print(f"\n[AUTO-SEARCH:{debug_id}] ── START ──")
+    print(f"\n[AUTO-SEARCH:{debug_id}] START")
 
     contents = await file.read()
     img = _decode_upload(contents, debug_id)
@@ -252,10 +229,8 @@ async def auto_search_attendance(
 
     embedding, sharpness, success, error_msg = _extract_embedding_single(img, debug_id)
     if not success or embedding is None:
-        if "Liveness check failed" in (error_msg or ""):
-            await log_spoof_attempt(
-                failure_reason="SPOOF_DETECTED",
-            )
+        if error_msg == "Liveness check failed":
+            await log_spoof_attempt(failure_reason="SPOOF_DETECTED")
         raise HTTPException(400, detail={"code": "NO_FACE", "message": error_msg})
 
     embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
@@ -265,19 +240,12 @@ async def auto_search_attendance(
         raise HTTPException(404, detail={"code": "NO_MATCH", "message": "No matching employee found."})
 
     employee_id = result["employee_id"]
-
     await log_attendance(employee_id=employee_id)
-
-    await log_verification_success(
-        employee_id=employee_id,
-        similarity_score=result["score"],
-    )
+    await log_verification_success(employee_id=employee_id, similarity_score=result["score"])
 
     elapsed = round((time.perf_counter() - t0) * 1000)
-    print(
-        f"[AUTO-SEARCH:{debug_id}] ✅ Matched {employee_id} ({result['name']}) "
-        f"sim={result['score']:.4f} in {elapsed}ms"
-    )
+    print(f"[AUTO-SEARCH:{debug_id}] Matched {employee_id} ({result['name']}) "
+          f"sim={result['score']:.4f} in {elapsed}ms")
 
     return {
         "status":        "success",
@@ -290,25 +258,23 @@ async def auto_search_attendance(
     }
 
 
-# ─────────────────────────────────────────────────────────────
-# 📋 ATTENDANCE LOG ROUTES
-# ─────────────────────────────────────────────────────────────
-
 @router.get("/logs")
-async def get_attendance_logs():
-    return await fetch_logs()
+async def get_attendance_logs(user=Depends(require_permission("access_reports"))):
+    dealer_id = None if user["role"] == "super" else user["id"]
+    return await fetch_logs(dealer_id=dealer_id)
 
 
 @router.get("/logs/{employee_id}")
-async def get_employee_logs(employee_id: str):
-    logs = await fetch_logs_for_employee(employee_id)
+async def get_employee_logs(employee_id: str, user=Depends(require_permission("access_reports"))):
+    dealer_id = None if user["role"] == "super" else user["id"]
+    logs = await fetch_logs_for_employee(employee_id, dealer_id=dealer_id)
     if logs is None:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"No logs found for employee {employee_id}"})
     return logs
 
 
 @router.post("/logs/manual")
-async def manual_log(body: ManualLogRequest):
+async def manual_log(body: ManualLogRequest, user=Depends(require_permission("modify_attendance"))):
     try:
         log = await create_manual_log(body.employee_id, body.status)
         return {"status": "success", "log": log}
@@ -317,7 +283,7 @@ async def manual_log(body: ManualLogRequest):
 
 
 @router.patch("/logs/{log_id}")
-async def patch_log_status(log_id: str, body: UpdateLogRequest):
+async def patch_log_status(log_id: str, body: UpdateLogRequest, user=Depends(require_permission("modify_attendance"))):
     updated = await update_log_status(log_id, body.status)
     if not updated:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log {log_id} not found."})
@@ -325,16 +291,12 @@ async def patch_log_status(log_id: str, body: UpdateLogRequest):
 
 
 @router.delete("/logs/{log_id}")
-async def remove_log(log_id: str):
+async def remove_log(log_id: str, user=Depends(require_permission("modify_attendance"))):
     deleted = await delete_log(log_id)
     if not deleted:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": f"Log {log_id} not found."})
     return {"status": "success", "deleted_log_id": log_id}
 
-
-# ─────────────────────────────────────────────────────────────
-# 📤 EXPORT
-# ─────────────────────────────────────────────────────────────
 
 EXPORT_FIELDS = ["id", "employee_id", "employee_name", "status", "timestamp"]
 
@@ -342,8 +304,12 @@ EXPORT_FIELDS = ["id", "employee_id", "employee_name", "status", "timestamp"]
 @router.get("/export")
 async def export_attendance(
     format: str = Query(..., description="Export format: csv | excel | pdf"),
+    user=Depends(require_permission("access_reports")),
 ):
-    logs = await fetch_logs()
+    dealer_id = None if user["role"] == "super" else user["id"]
+    # limit=None means "no cap" — exports were previously silently truncated
+    # at fetch_logs()'s default of 100 rows.
+    logs = await fetch_logs(dealer_id=dealer_id, limit=None)
     if isinstance(logs, dict):
         logs = logs.get("logs", [])
     if not logs:
@@ -356,7 +322,7 @@ async def export_attendance(
         writer = csv.DictWriter(output, fieldnames=EXPORT_FIELDS, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         for log in logs:
-            writer.writerow({k: log.get(k, "") for k in EXPORT_FIELDS})
+            writer.writerow({k: _sanitize_export_field(log.get(k, "")) for k in EXPORT_FIELDS})
         output.seek(0)
         filename = f"attendance_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
         return StreamingResponse(
@@ -384,7 +350,7 @@ async def export_attendance(
             cell.alignment = Alignment(horizontal="center")
         for row_idx, log in enumerate(logs, start=2):
             for col_idx, field in enumerate(EXPORT_FIELDS, start=1):
-                ws.cell(row=row_idx, column=col_idx, value=log.get(field, ""))
+                ws.cell(row=row_idx, column=col_idx, value=_sanitize_export_field(log.get(field, "")))
         for col in ws.columns:
             max_len = max((len(str(cell.value or "")) for cell in col), default=10)
             ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
@@ -437,15 +403,11 @@ async def export_attendance(
                                  headers={"Content-Disposition": f"attachment; filename={filename}"})
 
     else:
-        raise HTTPException(400, detail={"code": "INVALID_FORMAT", "message": f"Use: csv, excel, or pdf."})
+        raise HTTPException(400, detail={"code": "INVALID_FORMAT", "message": "Use: csv, excel, or pdf."})
 
-
-# ─────────────────────────────────────────────────────────────
-# 📊 SPOOF STATS
-# ─────────────────────────────────────────────────────────────
 
 @router.get("/spoof-stats")
-async def get_spoof_stats():
+async def get_spoof_stats(user=Depends(require_permission("access_reports"))):
     from ..database import AsyncSessionLocal
     from sqlalchemy import text
 
@@ -468,7 +430,6 @@ async def get_spoof_stats():
         """))
         total_spoof   = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE failure_reason = 'SPOOF_DETECTED'"))).scalar()
         total_success = (await session.execute(text("SELECT COUNT(*) FROM verification_logs WHERE success = true"))).scalar()
-
         total_all = total_spoof + total_success
 
         return {

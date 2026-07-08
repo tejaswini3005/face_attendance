@@ -38,3 +38,5 @@ qdrant-client
 
 openpyxl
 reportlab
+
+PyJWT==2.8.0

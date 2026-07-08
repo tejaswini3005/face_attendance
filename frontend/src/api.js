@@ -5,28 +5,27 @@ const api = axios.create({
   timeout: 60000,
 });
 
-export const setAuth = (username, password) => {
-  const token = btoa(`${username}:${password}`);
-  api.defaults.headers.common["Authorization"] = `Basic ${token}`;
-  sessionStorage.setItem("auth_token", token);
+const TOKEN_KEY = "access_token";
+
+export const setAuth = (token) => {
+  api.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+  sessionStorage.setItem(TOKEN_KEY, token);
 };
 
 export const clearAuth = () => {
-  api.defaults.headers.common["Authorization"] = "Basic loggedout";
-  sessionStorage.removeItem("auth_token");
+  delete api.defaults.headers.common["Authorization"];
+  sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem("user");
-
 };
 
+export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
+
 // Restore auth on page load
-const savedToken = sessionStorage.getItem("auth_token");
+const savedToken = getToken();
 if (savedToken) {
-  api.defaults.headers.common["Authorization"] = `Basic ${savedToken}`;
-} else {
-  api.defaults.headers.common["Authorization"] = "Basic loggedout";
+  api.defaults.headers.common["Authorization"] = `Bearer ${savedToken}`;
 }
 
-// -------------------- ERROR HANDLING --------------------
 export const extractError = (err) => {
   const data = err?.response?.data;
 
@@ -45,22 +44,14 @@ export const extractError = (err) => {
   return JSON.stringify(data);
 };
 
-// -------------------- DEBUG INTERCEPTORS (VERY USEFUL) --------------------
-api.interceptors.request.use(
-  (config) => {
-    console.log(`➡️ ${config.method?.toUpperCase()} ${config.url}`);
-    return config;
-  },
-  (error) => Promise.reject(error),
-);
-
 api.interceptors.response.use(
-  (response) => {
-    console.log(`⬅️ ${response.status}`, response.config.url);
-    return response;
-  },
+  (response) => response,
   (error) => {
-    console.error("❌ API ERROR:", extractError(error));
+    // Token expired, revoked, or otherwise invalid — drop it so the app
+    // doesn't keep retrying with a dead token, and let the UI redirect to login.
+    if (error?.response?.status === 401) {
+      clearAuth();
+    }
     return Promise.reject(error);
   },
 );

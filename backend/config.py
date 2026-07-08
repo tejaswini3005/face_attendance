@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     # Security
     ALLOWED_ORIGINS: str = ""  # comma separated, empty = allow all
+    JWT_SECRET: str  # required — no default, so a missing value fails startup loudly
 
     # Models
     MODEL_DIR: str = str(BASE_DIR / "models")
