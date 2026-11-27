@@ -52,3 +52,29 @@ frontend/node_modules/
 # Silent Face submodule artefacts
 Silent-Face-Anti-Spoofing/Silent-Face-Anti-Spoofing
 Silent-Face-Anti-Spoofing/resources
+
+# Environment & secrets — NEVER commit these
+.env
+.env.*
+!.env.example
+
+# Kubernetes secrets file
+k8s/secrets.yaml
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+*.egg-info/
+
+# Data folders
+qdrant_data/
+pgvector/
+
+# Frontend
+node_modules/
+frontend/build/
+
+# Logs
+*.log
